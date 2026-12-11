@@ -140,6 +140,26 @@ def test_stack_ensure_waits_instead_of_starting_a_second_stack() -> None:
     assert not marker.exists(), "start_command ran although the stack was already listening"
 
 
+def test_http_ready_sees_a_vite_dev_server() -> None:
+    import http.server
+    import threading
+
+    class Vite(http.server.BaseHTTPRequestHandler):
+        def do_GET(self) -> None:  # Vite only falls back to index.html for HTML requests
+            self.send_response(200 if "text/html" in self.headers.get("Accept", "") else 404)
+            self.end_headers()
+
+        def log_message(self, *a) -> None:
+            pass
+
+    srv = http.server.HTTPServer(("127.0.0.1", 0), Vite)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        assert q.http_ready(f"http://127.0.0.1:{srv.server_port}/")
+    finally:
+        srv.shutdown()
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

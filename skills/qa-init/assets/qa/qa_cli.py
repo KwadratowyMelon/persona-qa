@@ -1460,9 +1460,14 @@ def cmd_vuln_report(args: argparse.Namespace) -> None:
 
 
 def http_ready(url: str, timeout: float = 5.0) -> bool:
+    # Ask like a browser: Vite's dev server answers 404 to requests without an HTML Accept header,
+    # so a bare urllib probe never saw a running frontend as up.
+    req = urllib.request.Request(url, headers={"Accept": "text/html,*/*", "User-Agent": "persona-qa"})
     try:
-        with urllib.request.urlopen(url, timeout=timeout) as resp:
-            return 200 <= resp.status < 400
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return resp.status < 500
+    except urllib.error.HTTPError as exc:
+        return exc.code < 500  # the server answered; a 4xx is the app talking, not the app being down
     except Exception:
         return False
 
