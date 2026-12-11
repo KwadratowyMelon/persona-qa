@@ -17,6 +17,7 @@ import os
 import random
 import re
 import shutil
+import socket
 import sqlite3
 import subprocess
 import sys
@@ -606,7 +607,7 @@ def ensure_github_wiki_clone(cfg: dict[str, Any]) -> Path:
     else:
         wiki_dir.parent.mkdir(parents=True, exist_ok=True)
         url = f"https://github.com/{repo_slug}.wiki.git"
-        res = subprocess.run(["git", "clone", url, str(wiki_dir)], capture_output=True, text=True)
+        res = subprocess.run(["git", "clone", url, str(wiki_dir)], capture_output=True, text=True, encoding="utf-8", errors="replace")
         if res.returncode != 0:
             raise RuntimeError(f"Failed to clone GitHub Wiki {url}: {res.stderr.strip()}")
     return wiki_dir
@@ -647,7 +648,7 @@ def ado_auth_header() -> str:
     res = subprocess.run(
         [az, "account", "get-access-token", "--resource", ADO_RESOURCE_ID, "--query", "accessToken", "-o", "tsv"],
         capture_output=True,
-        text=True,
+        text=True, encoding="utf-8", errors="replace",
     )
     if res.returncode != 0 or not res.stdout.strip():
         raise RuntimeError("Not logged into Azure CLI. Run: az login --use-device-code --allow-no-subscriptions")
@@ -914,7 +915,7 @@ def report_issue(
             ["gh", "issue", "list", *repo_args, "--state", "open", "--limit", "150", "--json", "number,title,state,labels,url",
              *(["--label", qa_label] if qa_label else [])],
             capture_output=True,
-            text=True,
+            text=True, encoding="utf-8", errors="replace",
         )
         open_issues = json.loads(res.stdout) if res.returncode == 0 and res.stdout.strip() else []
         best_dup = None
@@ -948,7 +949,7 @@ def report_issue(
         for lb in clean_tags:
             subprocess.run(["gh", "label", "create", lb, *repo_args, "--force"], capture_output=True)
         lbl_args = [arg for lb in clean_tags for arg in ("--label", lb)]
-        cr = subprocess.run(["gh", "issue", "create", *repo_args, "--title", title, "--body", body_md, *lbl_args], capture_output=True, text=True, check=True)
+        cr = subprocess.run(["gh", "issue", "create", *repo_args, "--title", title, "--body", body_md, *lbl_args], capture_output=True, text=True, encoding="utf-8", errors="replace", check=True)
         url = cr.stdout.strip().splitlines()[-1]
         num = url.rstrip("/").rsplit("/", 1)[-1]
         return {"action": "created", "provider": "github", "id": num, "url": url}
@@ -1466,6 +1467,15 @@ def http_ready(url: str, timeout: float = 5.0) -> bool:
         return False
 
 
+def port_open(url: str) -> bool:
+    u = urllib.parse.urlsplit(url)
+    try:
+        with socket.create_connection((u.hostname or "localhost", u.port or (443 if u.scheme == "https" else 80)), timeout=3):
+            return True
+    except OSError:
+        return False
+
+
 def ensure_docker_daemon(timeout_sec: int = 180) -> None:
     if subprocess.run(["docker", "info"], capture_output=True).returncode == 0:
         return
@@ -1502,11 +1512,15 @@ def cmd_stack_ensure(args: argparse.Namespace) -> None:
     if not args.reset_db and all(http_ready(u) for u in urls):
         print(json.dumps({"status": "already_up", "urls": urls, "elapsed_sec": round(time.time() - t0, 1)}, indent=2))
         return
-    if app.get("auto_start_docker", True):
+    # Every health URL already accepts connections: the stack is running but still warming up (a first
+    # request can take minutes). Starting it again would, from a git worktree, spin up a second compose
+    # project (named after the worktree folder) fighting the running one for the same ports. Just wait.
+    warming_up = not args.reset_db and all(port_open(u) for u in urls)
+    if app.get("auto_start_docker", True) and not warming_up:
         ensure_docker_daemon()
     start_cmd = app.get("reset_command") if args.reset_db and app.get("reset_command") else app.get("start_command", "")
-    if start_cmd:
-        res = subprocess.run(start_cmd, cwd=REPO_ROOT, shell=True, capture_output=True, text=True)
+    if start_cmd and not warming_up:
+        res = subprocess.run(start_cmd, cwd=REPO_ROOT, shell=True, capture_output=True, text=True, encoding="utf-8", errors="replace")
         if res.returncode != 0:
             raise RuntimeError(f"App start command failed: {res.stderr}")
     timeout = args.timeout or int(app.get("startup_timeout_sec", 300))
@@ -1549,7 +1563,7 @@ def cmd_role_ensure(args: argparse.Namespace) -> None:
             if f"{{{key}}}" in prov and not re.fullmatch(r"[A-Za-z0-9_.@+-]+", val):
                 raise RuntimeError(f"{key} {val!r} has characters unsafe to put in provision_command (a shell command).")
         rendered = prov.replace("{role}", args.role).replace("{username}", username).replace("{password}", pw)
-        res = subprocess.run(rendered, cwd=REPO_ROOT, shell=True, capture_output=True, text=True)
+        res = subprocess.run(rendered, cwd=REPO_ROOT, shell=True, capture_output=True, text=True, encoding="utf-8", errors="replace")
         if res.returncode != 0:
             raise RuntimeError(f"role-ensure provision_command failed: {res.stderr}")
     print(json.dumps({"status": "ready", "role": args.role, "username": username, "password": pw}, indent=2))
