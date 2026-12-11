@@ -764,6 +764,23 @@ def cmd_manual_read(args: argparse.Namespace) -> None:
         print(pdata.get("content") or "")
 
 
+def page_arg(page: str) -> str:
+    """Undo Git Bash's path rewriting of --page values.
+
+    Claude Code runs commands through Git Bash on Windows, which turns an argument like "/User Manual/Products"
+    into "C:/Program Files/Git/User Manual/Products" before Python sees it; the wiki then answers 404.
+    """
+    if os.environ.get("MSYSTEM") and re.match(r"^[A-Za-z]:[\\/]", page):
+        try:
+            root = subprocess.run(["cygpath", "-m", "/"], capture_output=True, text=True).stdout.strip().rstrip("/")
+        except OSError:
+            root = ""
+        norm = page.replace("\\", "/")
+        if root and norm.lower().startswith(root.lower() + "/"):
+            return norm[len(root):]
+    return page
+
+
 def cmd_manual_update(args: argparse.Namespace) -> None:
     cfg = load_config()
     provider = cfg["manual"]["provider"]
@@ -1639,7 +1656,7 @@ def build_parser() -> argparse.ArgumentParser:
     prr.add_argument("--tested-at")
     prr.add_argument("--screenshot", action="append")
     prr.add_argument("--bug-id", action="append")
-    prr.add_argument("--doc-updated", action="append")
+    prr.add_argument("--doc-updated", action="append", type=page_arg)
 
     for alias in ("manual-sections", "wiki-sections"):
         pms = sub.add_parser(alias, help="Read manual/wiki and split into smallest leaf sections")
@@ -1647,11 +1664,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     for alias in ("manual-read", "wiki-read"):
         pmr = sub.add_parser(alias, help="Read a manual/wiki page")
-        pmr.add_argument("--page", required=True)
+        pmr.add_argument("--page", required=True, type=page_arg)
 
     for alias in ("manual-update", "wiki-update"):
         pmu = sub.add_parser(alias, help="Append an AI-discovered undocumented feature to manual/wiki")
-        pmu.add_argument("--page", required=True)
+        pmu.add_argument("--page", required=True, type=page_arg)
         pmu.add_argument("--title", required=True)
         pmu.add_argument("--under-heading")
         pmu.add_argument("--content")
