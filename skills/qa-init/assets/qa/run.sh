@@ -85,4 +85,9 @@ esac
 
 PROMPT="$(echo "$PROMPT" | sed 's/[[:space:]]*$//')"
 echo "[QA] Launching Claude Code: $PROMPT"
-exec claude -p "$PROMPT" --dangerously-skip-permissions --mcp-config "$REPO_ROOT/.mcp.json" "${MODEL_ARGS[@]}"
+# No --dangerously-skip-permissions: the agent reads wiki/manual text others can edit, so it only
+# gets the tools each workflow needs; anything else is denied in -p mode.
+ALLOWED=(Read Glob Grep "Edit(qa/**)" "Write(qa/**)" "Bash(python qa/qa_cli.py:*)" "Bash(python3 qa/qa_cli.py:*)" "Bash(mkdir:*)")
+[[ "$MODE" == "test" ]] && ALLOWED+=(mcp__playwright)
+[[ "$MODE" == "audit" ]] && ALLOWED+=("Bash(node:*)" "Bash(cp:*)" Task Agent)
+exec claude -p "$PROMPT" --allowedTools "${ALLOWED[@]}" --mcp-config "$REPO_ROOT/.mcp.json" "${MODEL_ARGS[@]}"
