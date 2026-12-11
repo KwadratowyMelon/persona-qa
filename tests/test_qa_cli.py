@@ -107,6 +107,19 @@ def test_page_paths_cannot_escape() -> None:
         pass
 
 
+def test_claude_settings_merge_keeps_user_rules() -> None:
+    root = use_tmp_repo()
+    settings = root / ".claude/settings.json"
+    settings.parent.mkdir()
+    settings.write_text(json.dumps({"permissions": {"allow": ["Bash(npm test)"]}, "model": "x"}))
+    q.cmd_install_claude_settings(None)
+    q.cmd_install_claude_settings(None)  # idempotent
+    data = json.loads(settings.read_text())
+    assert data["model"] == "x"
+    assert data["permissions"]["allow"] == ["Bash(npm test)", *q.CLAUDE_ALLOW]
+    assert data["enabledMcpjsonServers"] == ["playwright"]
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):
