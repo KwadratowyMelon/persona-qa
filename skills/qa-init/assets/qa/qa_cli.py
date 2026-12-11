@@ -47,6 +47,21 @@ STOPWORDS = {
 }
 
 _ADO_TOKEN_CACHE: tuple[str, str] | None = None
+
+# Everything /qa-generate, /qa-test and /qa-audit need, pre-approved so runs never stop at a permission
+# prompt (interactive) or a denial (headless -p). Paths are literal on purpose: the skills tell the agent
+# to use literal qa/... paths so these prefixes match, and nothing broader (any node/cp/mkdir) is granted.
+CLAUDE_ALLOW = [
+    "Edit(qa/**)",
+    "Write(qa/**)",
+    "Bash(python qa/qa_cli.py:*)",
+    "Bash(python3 qa/qa_cli.py:*)",
+    "Bash(mkdir -p qa/:*)",
+    "Bash(cp -r .claude/skills/security-audit qa/security/:*)",
+    "Bash(node qa/security/:*)",
+    "Bash(npx -y skills add https://github.com/cloudflare/security-audit-skill:*)",
+    "mcp__playwright",
+]
 STEP_NUM_RE = re.compile(r"^\d+[\.\)]\s*")
 
 
@@ -1276,7 +1291,8 @@ def cmd_pick(args: argparse.Namespace) -> None:
             "allowed": ri.get("allowed", []),
             "forbidden": ri.get("forbidden", []),
         }
-    print(json.dumps({"base_url": cfg["app"]["base_url"], "eligible_pool_size": len(candidates), "cooldown_days": days, "picked_count": len(picked), "use_cases": picked}, indent=2, ensure_ascii=False))
+    run_ts = dt.datetime.now().strftime("%Y%m%d-%H%M%S")
+    print(json.dumps({"base_url": cfg["app"]["base_url"], "run_ts": run_ts, "evidence_dir": f"qa/local/runs/{run_ts}", "eligible_pool_size": len(candidates), "cooldown_days": days, "picked_count": len(picked), "use_cases": picked}, indent=2, ensure_ascii=False))
 
 
 def cmd_record_run(args: argparse.Namespace) -> None:
@@ -1503,6 +1519,20 @@ def cmd_stack_ensure(args: argparse.Namespace) -> None:
     raise RuntimeError(f"App healthchecks {urls} did not become ready within {timeout}s.")
 
 
+def cmd_install_claude_settings(_args: argparse.Namespace) -> None:
+    """Merge CLAUDE_ALLOW and the playwright MCP approval into .claude/settings.json (idempotent)."""
+    path = REPO_ROOT / ".claude" / "settings.json"
+    data = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    perms = data.setdefault("permissions", {})
+    perms["allow"] = list(dict.fromkeys([*perms.get("allow", []), *CLAUDE_ALLOW]))
+    servers = data.setdefault("enabledMcpjsonServers", [])
+    if "playwright" not in servers:
+        servers.append("playwright")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8", newline="\n")
+    print(json.dumps({"settings": str(path), "allow": perms["allow"]}, indent=2))
+
+
 def cmd_role_ensure(args: argparse.Namespace) -> None:
     cfg = load_config()
     roles_data = load_roles()
@@ -1633,6 +1663,7 @@ def build_parser() -> argparse.ArgumentParser:
     pst.add_argument("--reset-db", action="store_true")
     pst.add_argument("--timeout", type=int)
 
+    sub.add_parser("install-claude-settings", help="Pre-approve the tools the QA skills use in .claude/settings.json")
     pre = sub.add_parser("role-ensure", help="Verify or provision role test account")
     pre.add_argument("--role", required=True)
     pre.add_argument("--account")
@@ -1660,6 +1691,7 @@ COMMANDS = {
     "vuln-report": cmd_vuln_report,
     "stack-ensure": cmd_stack_ensure,
     "role-ensure": cmd_role_ensure,
+    "install-claude-settings": cmd_install_claude_settings,
 }
 
 

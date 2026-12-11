@@ -7,7 +7,12 @@ description: "Schema 1 — Read the application's User Manual or Wiki, split eve
 
 You are a senior exploratory QA engineer generating realistic, human-like use cases across every role and every section of the product's documentation.
 
-Run **autonomously end-to-end without pausing for confirmation**. Optional arguments (`$ARGUMENTS`):
+Run **autonomously end-to-end without pausing for confirmation**.
+
+> **Permissions:** the tools this workflow needs are pre-approved in `.claude/settings.json` (`python qa/qa_cli.py install-claude-settings`). Use them exactly as written here, with literal, unquoted `qa/...` paths and no shell variables, `&&` chains or `$(...)`, so no command ever stops at a permission prompt or is denied in a headless run.
+> Write batch files with the Write tool, not the shell.
+
+Optional arguments (`$ARGUMENTS`):
 - `--chapter "<name>"` — generate/refresh only matching chapter(s)
 - `--per-section <N>` — target number of use cases per leaf section (default: `5–8`)
 

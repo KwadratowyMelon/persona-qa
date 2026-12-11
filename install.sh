@@ -44,4 +44,8 @@ grep -q "qa/local" "$GI"    || printf "\n# Persona-QA local state\n/qa/local/\n"
 grep -q "qa/security" "$GI" || printf "/qa/security/\n" >> "$GI"
 grep -q "persona-qa-backup" "$GI" || printf "/.persona-qa-backup/\n" >> "$GI"
 
+# Pre-approve the tools the QA skills use, so no workflow stops at a permission prompt.
+PY="$(command -v python3 || command -v python || true)"
+[[ -n "$PY" ]] && "$PY" "$TARGET/qa/qa_cli.py" install-claude-settings >/dev/null
+
 echo "[Persona-QA] Installed into $TARGET! Open Claude Code and run /qa-init (or ./qa/run.sh setup)."
