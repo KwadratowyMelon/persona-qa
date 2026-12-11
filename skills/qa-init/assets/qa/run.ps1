@@ -40,7 +40,10 @@ param(
     [string[]]$ExtraArgs
 )
 
-$ErrorActionPreference = "Stop"
+# "Continue", not "Stop": Windows PowerShell 5.1 turns any stderr line of a native command into a terminating
+# error under "Stop" whenever output is redirected (e.g. `run.ps1 test *> log.txt` from a scheduler), killing
+# the run over a harmless warning. Native failures are caught through $LASTEXITCODE instead.
+$ErrorActionPreference = "Continue"
 $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 Set-Location $RepoRoot
 
@@ -66,9 +69,6 @@ $cfg = if (Test-Path $cfgPath) { Get-Content $cfgPath -Raw | ConvertFrom-Json } 
 $trackerProvider = if ($cfg -and $cfg.tracker) { $cfg.tracker.provider } else { "local" }
 $manualProvider  = if ($cfg -and $cfg.manual)  { $cfg.manual.provider }  else { "local" }
 
-# Windows PowerShell 5.1 turns redirected native stderr into a terminating error under "Stop",
-# which would abort here exactly when gh/az are logged out. Check exit codes instead.
-$ErrorActionPreference = "Continue"
 # Missing tracker CLIs are installed silently; the only thing left to a human is signing in.
 function Install-CliIfMissing([string]$Cmd, [string]$WingetId, [string]$BinDir) {
     if (Get-Command $Cmd -ErrorAction SilentlyContinue) { return }
@@ -97,8 +97,6 @@ if ($trackerProvider -eq "azure-devops" -or $manualProvider -eq "azure-wiki") {
         }
     }
 }
-$ErrorActionPreference = "Stop"
-
 $secSkill = Join-Path $RepoRoot ".claude\skills\security-audit\SKILL.md"
 if ($Mode -eq "audit" -and -not (Test-Path $secSkill)) {
     Write-Host "[QA] Installing Cloudflare security-audit skill..." -ForegroundColor Yellow

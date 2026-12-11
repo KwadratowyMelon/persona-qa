@@ -120,6 +120,26 @@ def test_claude_settings_merge_keeps_user_rules() -> None:
     assert data["enabledMcpjsonServers"] == ["playwright"]
 
 
+def test_stack_ensure_waits_instead_of_starting_a_second_stack() -> None:
+    import socket
+    srv = socket.socket()
+    srv.bind(("127.0.0.1", 0))
+    srv.listen()  # accepts connections but never answers HTTP, like a backend still warming up
+    port = srv.getsockname()[1]
+    use_tmp_repo()
+    marker = q.REPO_ROOT / "started"
+    q.CONFIG_FILE.write_text(json.dumps({"app": {"healthcheck_urls": [f"http://127.0.0.1:{port}/"], "auto_start_docker": False,
+                                                   "start_command": f'python -c "open(r\'{marker}\', \'w\')"'}}))
+    try:
+        q.cmd_stack_ensure(SimpleNamespace(reset_db=False, timeout=2))
+        raise AssertionError("should time out")
+    except RuntimeError:
+        pass
+    finally:
+        srv.close()
+    assert not marker.exists(), "start_command ran although the stack was already listening"
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):
