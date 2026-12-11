@@ -66,7 +66,7 @@ def load_config() -> dict[str, Any]:
             "startup_timeout_sec": 300,
             "test_id_attribute": "data-testid",
             "viewport": "1600x1000",
-            "login": {"verify_url": "", "provision_command": ""},
+            "login": {"provision_command": ""},
             "ignored_console_patterns": [],
         },
         "manual": {
@@ -304,6 +304,14 @@ def sync_db(conn: sqlite3.Connection | None = None) -> dict[str, int]:
                 ),
             )
             inserted += 1
+            # A use case that comes back (e.g. after a branch switch) gets its history back from test_runs.
+            runs = conn.execute("SELECT tested_at, result, tester, notes FROM test_runs WHERE uc_id = ? ORDER BY tested_at, run_id", (uid,)).fetchall()
+            if runs:
+                last = runs[-1]
+                conn.execute(
+                    "UPDATE use_cases SET last_tested = ?, last_result = ?, last_run_by = ?, last_notes = ?, run_count = ?, fail_count = ? WHERE id = ?",
+                    (last[0], last[1], last[2], last[3], len(runs), sum(r[1] == "fail" for r in runs), uid),
+                )
         else:
             conn.execute(
                 """
@@ -501,9 +509,18 @@ def split_markdown_into_leaf_sections(chapter_title: str, doc_path: str, chap_id
                 }
             )
 
+    fence: str | None = None
     for line in lines:
-        m = heading_re.match(line)
-        if m:
+        fm = re.match(r"^\s*(`{3,}|~{3,})", line)
+        if fm and (fence is None or fm.group(1)[0] == fence):
+            fence = None if fence else fm.group(1)[0]
+        m = None if fence or fm else heading_re.match(line)
+        if m and len(m.group(1)) == 1:
+            # The page title: text under it is the chapter overview, and it is not a numbered section.
+            flush()
+            cur_buf, stack = [], []
+            cur_meta = {"section_number": f"{chap_idx}.0", "section_title": f"{chapter_title} (Overview)"}
+        elif m:
             flush()
             cur_buf = []
             lvl, htitle = len(m.group(1)), m.group(2).strip()
@@ -526,8 +543,13 @@ def split_markdown_into_leaf_sections(chapter_title: str, doc_path: str, chap_id
 
 
 def insert_ai_doc_block(current: str, title: str, body_text: str, under_heading: str | None, uc_id: str | None, img_md: str) -> str | None:
-    norm_title = re.sub(r"\s+", " ", title.strip().lower())
-    if norm_title in re.sub(r"\s+", " ", current.lower()):
+    def norm(s: str) -> str:
+        return re.sub(r"\s+", " ", s.replace("*(Added by QA-AI)*", "")).strip().lower()
+
+    # Only an existing heading with the same title counts as "already documented";
+    # the word merely appearing in the page text does not.
+    headings = {norm(h) for h in re.findall(r"^#{1,6}\s+(.+?)\s*$", current, re.M)}
+    if norm(title) in headings:
         return None
     today = dt.date.today().isoformat()
     uc_tag = f" | Discovered during `{uc_id}`" if uc_id else ""
@@ -674,9 +696,17 @@ def cmd_manual_sections(args: argparse.Namespace) -> None:
     elif provider == "azure-wiki":
         wiki = cfg["manual"]["azure_wiki_name"]
         root = cfg["manual"].get("azure_manual_root", "/User Manual")
-        q = urllib.parse.urlencode({"path": root, "recursionLevel": "oneLevel", "includeContent": "true", "api-version": "7.1"})
+        q = urllib.parse.urlencode({"path": root, "recursionLevel": "full", "includeContent": "true", "api-version": "7.1"})
         tree = ado_request(cfg, f"/_apis/wiki/wikis/{wiki}/pages?{q}")
-        subpages = sorted(tree.get("subPages") or [], key=lambda p: p.get("order", 999))
+
+        def flatten(page: dict[str, Any]) -> list[dict[str, Any]]:
+            # Pre-order, so a manual without nested pages keeps its old chapter numbering.
+            out: list[dict[str, Any]] = []
+            for sp in sorted(page.get("subPages") or [], key=lambda p: p.get("order", 999)):
+                out += [sp, *flatten(sp)]
+            return out
+
+        subpages = flatten(tree)
         if not subpages and tree.get("content"):
             subpages = [tree]
         for idx, sp in enumerate(subpages, start=1):
@@ -693,16 +723,24 @@ def cmd_manual_sections(args: argparse.Namespace) -> None:
     print(json.dumps({"provider": provider, "section_count": len(all_sections), "sections": all_sections}, indent=2, ensure_ascii=False))
 
 
+def path_inside(base: Path, rel: str) -> Path:
+    """Resolve a --page argument, refusing anything that escapes `base` (e.g. '../../.bashrc')."""
+    target = (base / rel).resolve()
+    if not target.is_relative_to(base.resolve()):
+        raise RuntimeError(f"Page path escapes {base}: {rel}")
+    return target
+
+
 def cmd_manual_read(args: argparse.Namespace) -> None:
     cfg = load_config()
     provider = cfg["manual"]["provider"]
     if provider == "local":
-        target = REPO_ROOT / args.page
+        target = path_inside(REPO_ROOT, args.page)
         print(target.read_text(encoding="utf-8"))
     elif provider == "github-wiki":
         wiki_dir = ensure_github_wiki_clone(cfg)
         fname = args.page if args.page.endswith(".md") else f"{args.page}.md"
-        print((wiki_dir / fname).read_text(encoding="utf-8"))
+        print(path_inside(wiki_dir, fname).read_text(encoding="utf-8"))
     elif provider == "azure-wiki":
         wiki = cfg["manual"]["azure_wiki_name"]
         q = urllib.parse.urlencode({"path": args.page, "recursionLevel": "none", "includeContent": "true", "api-version": "7.1"})
@@ -723,10 +761,10 @@ def cmd_manual_update(args: argparse.Namespace) -> None:
         if provider == "github-wiki":
             assert wiki_dir is not None
             fname = args.page if args.page.endswith(".md") else f"{args.page}.md"
-            target = wiki_dir / fname
+            target = path_inside(wiki_dir, fname)
             assets_dir = wiki_dir / "assets"
         else:
-            target = REPO_ROOT / args.page
+            target = path_inside(REPO_ROOT, args.page)
             assets_dir = target.parent / "assets"
 
         current = target.read_text(encoding="utf-8") if target.exists() else f"# {args.page}\n"
@@ -793,11 +831,12 @@ def tokenize_title(text: str) -> set[str]:
 
 
 def title_similarity(a: str, b: str) -> float:
+    # Plain Jaccard. The old containment bonus made any short title ("Remarks crash")
+    # a duplicate of every longer title that contained its words.
     ta, tb = tokenize_title(a), tokenize_title(b)
     if not ta or not tb:
         return 0.0
-    inter = len(ta & tb)
-    return 0.6 * (inter / len(ta | tb)) + 0.4 * (inter / min(len(ta), len(tb)))
+    return len(ta & tb) / len(ta | tb)
 
 
 def detect_ado_sprint(cfg: dict[str, Any], override: str | None = None) -> str:
@@ -806,7 +845,10 @@ def detect_ado_sprint(cfg: dict[str, Any], override: str | None = None) -> str:
         return override if "\\" in override else f"{proj}\\{override}"
     prefix = cfg["tracker"].get("azure_sprint_branch_prefix", "sprints/")
     iter_prefix = cfg["tracker"].get("azure_iteration_prefix", "sprint-")
-    subprocess.run(["git", "fetch", "origin", "--quiet"], cwd=REPO_ROOT, capture_output=True, timeout=15)
+    try:
+        subprocess.run(["git", "fetch", "origin", "--quiet"], cwd=REPO_ROOT, capture_output=True, timeout=15)
+    except subprocess.TimeoutExpired:
+        pass  # slow network: fall back to the sprint refs we already have rather than failing the bug report
     refs = git_out("for-each-ref", "--format=%(refname:short)", f"refs/remotes/origin/{prefix}", f"refs/heads/{prefix}").splitlines()
 
     ancestors: list[tuple[float, str]] = []
@@ -846,12 +888,16 @@ def report_issue(
     branch = git_out("branch", "--show-current")
     commit = git_out("rev-parse", "--short", "HEAD")
     clean_tags = list(dict.fromkeys(t.strip() for t in [*(cfg["tracker"].get("default_labels") or []), *tags] if t and t.strip()))
+    # Only QA-AI's own issues are duplicate candidates, so re-confirmation comments never land on human-filed bugs.
+    qa_label = (cfg["tracker"].get("default_labels") or [""])[0].strip()
+    shots_md = "".join(f"\n- `{sp.as_posix()}`" for sp in screenshots if sp)
 
     # --- 1. GITHUB ISSUES ---
     if provider == "github":
         repo_args = ["--repo", cfg["tracker"]["github_repo"]] if cfg["tracker"].get("github_repo") else []
         res = subprocess.run(
-            ["gh", "issue", "list", *repo_args, "--state", "open", "--limit", "150", "--json", "number,title,state,labels,url"],
+            ["gh", "issue", "list", *repo_args, "--state", "open", "--limit", "150", "--json", "number,title,state,labels,url",
+             *(["--label", qa_label] if qa_label else [])],
             capture_output=True,
             text=True,
         )
@@ -877,6 +923,7 @@ def report_issue(
             f"### Reproduction Steps\n{md_steps}\n\n"
             f"### Actual\n{actual}\n\n"
             f"### Expected\n{expected}\n"
+            + (f"\n### Screenshots (tester's machine)\n{shots_md}\n" if shots_md else "")
             + (f"\n### System Info\n{system_info_extra}\n" if system_info_extra else "")
         )
         if best_dup:
@@ -900,7 +947,8 @@ def report_issue(
             "query": (
                 f"SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = '{proj}' "
                 "AND [System.WorkItemType] = 'Bug' AND [System.State] NOT IN ('Closed', 'Removed') "
-                "ORDER BY [System.CreatedDate] DESC"
+                + (f"AND [System.Tags] CONTAINS '{qa_label.replace(chr(39), chr(39) * 2)}' " if qa_label else "")
+                + "ORDER BY [System.CreatedDate] DESC"
             )
         }
         wres = ado_request(cfg, "/_apis/wit/wiql?$top=150&api-version=7.1", method="POST", body=wiql)
@@ -980,7 +1028,9 @@ def report_issue(
             bf.write_text(txt.rstrip() + f"\n\n---\n**Re-confirmed ({now_iso()} @ `{commit}`):** {actual}\n", encoding="utf-8", newline="\n")
             return {"action": "commented", "provider": "local", "id": bf.stem, "url": str(bf)}
 
-    bug_id = f"BUG-{len(existing_files) + 1:04d}"
+    # Next number after the highest existing one: counting files would reuse (and overwrite) an ID after a deletion.
+    next_num = max((int(m.group(1)) for bf in existing_files if (m := re.fullmatch(r"BUG-(\d+)", bf.stem))), default=0) + 1
+    bug_id = f"BUG-{next_num:04d}"
     target = bugs_dir / f"{bug_id}.md"
     if dry_run:
         return {"action": "would_create", "provider": "local", "id": bug_id, "url": str(target)}
@@ -988,7 +1038,8 @@ def report_issue(
     target.write_text(
         f"# {title}\n\n- **ID**: `{bug_id}` | **Severity**: `{severity}` | **Tags**: {', '.join(clean_tags)}\n"
         f"- **Role**: `{role or '-'}` (`{account or '-'}`) | **Use Case**: `{uc_id or '-'}` | **Commit**: `{branch}@{commit}`\n\n"
-        f"## Reproduction Steps\n{md_steps}\n\n## Actual\n{actual}\n\n## Expected\n{expected}\n",
+        f"## Reproduction Steps\n{md_steps}\n\n## Actual\n{actual}\n\n## Expected\n{expected}\n"
+        + (f"\n## Screenshots\n{shots_md}\n" if shots_md else ""),
         encoding="utf-8",
         newline="\n",
     )
@@ -1141,13 +1192,14 @@ def cmd_query(args: argparse.Namespace) -> None:
 
 
 def cmd_sql(args: argparse.Namespace) -> None:
-    q = args.query.strip()
-    if not re.match(r"^(SELECT|WITH|PRAGMA|EXPLAIN)\b", q, re.I):
-        raise RuntimeError("Only read-only SELECT/WITH/PRAGMA/EXPLAIN queries are allowed.")
-    conn = open_db()
-    sync_db(conn)
-    rows = [dict(r) for r in conn.execute(q).fetchall()]
-    conn.close()
+    sync_db()
+    # Opened read-only: a keyword check let "WITH x AS (SELECT 1) DELETE ..." through.
+    conn = sqlite3.connect(f"file:{DB_PATH.as_posix()}?mode=ro", uri=True)
+    conn.row_factory = sqlite3.Row
+    try:
+        rows = [dict(r) for r in conn.execute(args.query.strip()).fetchall()]
+    finally:
+        conn.close()
     if args.format == "json":
         print(json.dumps(rows, indent=2, ensure_ascii=False))
         return
@@ -1463,7 +1515,10 @@ def cmd_role_ensure(args: argparse.Namespace) -> None:
     pw = role.get("password") or default_pw
     prov = (cfg["app"].get("login") or {}).get("provision_command", "")
     if prov:
-        rendered = prov.format(role=args.role, username=username, password=pw)
+        for key, val in (("role", args.role), ("username", username), ("password", pw)):
+            if f"{{{key}}}" in prov and not re.fullmatch(r"[A-Za-z0-9_.@+-]+", val):
+                raise RuntimeError(f"{key} {val!r} has characters unsafe to put in provision_command (a shell command).")
+        rendered = prov.replace("{role}", args.role).replace("{username}", username).replace("{password}", pw)
         res = subprocess.run(rendered, cwd=REPO_ROOT, shell=True, capture_output=True, text=True)
         if res.returncode != 0:
             raise RuntimeError(f"role-ensure provision_command failed: {res.stderr}")

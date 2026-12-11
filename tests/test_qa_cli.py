@@ -1,0 +1,114 @@
+"""Regression checks for qa_cli.py. Run: python tests/test_qa_cli.py (no dependencies)."""
+import json
+import sqlite3
+import sys
+import tempfile
+from pathlib import Path
+from types import SimpleNamespace
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills/qa-init/assets/qa"))
+import qa_cli as q  # noqa: E402
+
+
+def use_tmp_repo() -> Path:
+    root = Path(tempfile.mkdtemp())
+    (root / "qa").mkdir()
+    q.REPO_ROOT, q.QA_DIR = root, root / "qa"
+    q.CONFIG_FILE, q.ROLES_FILE = q.QA_DIR / "qa.config.json", q.QA_DIR / "roles.json"
+    q.USECASES_DIR, q.USECASES_MD_DIR = q.QA_DIR / "usecases", q.QA_DIR / "usecases_md"
+    q.LOCAL_DIR = q.QA_DIR / "local"
+    q.DB_PATH, q.LOCAL_STATUS_MD = q.LOCAL_DIR / "usecases.db", q.LOCAL_DIR / "STATUS.md"
+    return root
+
+
+def test_splitter_skips_page_title_and_code_fences() -> None:
+    md = "# Tanks\nintro\n## Editing\ntext\n```bash\n# not a heading\n```\n## Adding\ntext\n"
+    got = [(s["section_number"], s["section_title"]) for s in q.split_markdown_into_leaf_sections("Tanks", "p", 9, md)]
+    assert got == [("9.0", "Tanks (Overview)"), ("9.1", "Editing"), ("9.2", "Adding")], got
+
+
+def test_short_title_is_not_a_duplicate_of_a_longer_one() -> None:
+    assert q.title_similarity("Remarks crash", "Remarks crash after resource rename") < 0.62
+    assert q.title_similarity("Gantt tooltip clipped near right screen edge", "Gantt tooltip clipped at right edge") >= 0.62
+
+
+def test_doc_block_only_skips_on_matching_heading() -> None:
+    page = "# Orders\nYou can export orders to Excel.\n"
+    assert q.insert_ai_doc_block(page, "Export", "Ctrl+E exports", None, None, "") is not None
+    added = q.insert_ai_doc_block(page, "Export", "Ctrl+E exports", None, None, "")
+    assert q.insert_ai_doc_block(added, "Export", "again", None, None, "") is None
+
+
+def test_local_bug_ids_never_reuse_a_number() -> None:
+    root = use_tmp_repo()
+    cfg = q.load_config()
+    kw = dict(steps=["s"], actual="a", expected="e", severity="3", priority=2, tags=[], marker_tag=None, role=None,
+              account=None, uc_id=None, screenshots=[Path("shot.png")], system_info_extra="", iteration_override=None, dry_run=False)
+    for t in ("Alpha widget explodes", "Bravo gauge melts", "Charlie table vanishes"):
+        q.report_issue(cfg, title=t, **kw)
+    (root / "qa/bugs/BUG-0002.md").unlink()
+    res = q.report_issue(cfg, title="Delta export freezes", **kw)
+    assert res["id"] == "BUG-0004", res
+    assert (root / "qa/bugs/BUG-0003.md").read_text().startswith("# Charlie")
+    assert "shot.png" in (root / "qa/bugs/BUG-0004.md").read_text()
+
+
+def test_sql_is_really_read_only() -> None:
+    use_tmp_repo()
+    conn = q.open_db()
+    conn.execute("INSERT INTO test_runs (uc_id, tested_at, result, role, account) VALUES ('x', 't', 'pass', 'r', 'a')")
+    conn.commit()
+    conn.close()
+    try:
+        q.cmd_sql(SimpleNamespace(query="WITH x AS (SELECT 1) DELETE FROM test_runs", format="json"))
+        raise AssertionError("write was allowed")
+    except sqlite3.OperationalError:
+        pass
+    assert sqlite3.connect(q.DB_PATH).execute("SELECT COUNT(*) FROM test_runs").fetchone()[0] == 1
+
+
+def test_history_survives_a_use_case_leaving_and_returning() -> None:
+    use_tmp_repo()
+    uc = {"id": "UC-1", "chapter": "C", "section_title": "S", "role": "r", "title": "T", "steps": ["a"], "expected_result": "e"}
+    q.USECASES_DIR.mkdir()
+    jsonl = q.USECASES_DIR / "c.jsonl"
+    jsonl.write_text(json.dumps(uc) + "\n")
+    q.sync_db()
+    q.cmd_record_run(SimpleNamespace(uc_id="UC-1", result="fail", tested_at="2026-01-01T00:00:00+00:00", account=None,
+                                     duration=None, notes="n", screenshot=None, bug_id=None, doc_updated=None))
+    jsonl.write_text("")  # e.g. checked out a branch without it
+    q.sync_db()
+    jsonl.write_text(json.dumps(uc) + "\n")
+    q.sync_db()
+    row = sqlite3.connect(q.DB_PATH).execute("SELECT last_tested, last_result, run_count, fail_count FROM use_cases").fetchone()
+    assert row == ("2026-01-01T00:00:00+00:00", "fail", 1, 1), row
+
+
+def test_provision_command_with_braces_and_unsafe_values() -> None:
+    use_tmp_repo()
+    q.ROLES_FILE.write_text(json.dumps({"default_password": "pw", "roles": [{"id": "op", "test_account": "op1"}]}))
+    cmd = 'python -c "import json; print(json.dumps({\'u\': \'{username}\'}))"'
+    q.CONFIG_FILE.write_text(json.dumps({"app": {"login": {"provision_command": cmd}}}))
+    q.cmd_role_ensure(SimpleNamespace(role="op", account=None))
+    try:
+        q.cmd_role_ensure(SimpleNamespace(role="op", account="op1; rm -rf ~"))
+        raise AssertionError("unsafe username accepted")
+    except RuntimeError:
+        pass
+
+
+def test_page_paths_cannot_escape() -> None:
+    root = use_tmp_repo()
+    assert q.path_inside(root, "docs/a.md") == (root / "docs/a.md").resolve()
+    try:
+        q.path_inside(root, "../../outside.md")
+        raise AssertionError("escaped")
+    except RuntimeError:
+        pass
+
+
+if __name__ == "__main__":
+    for name, fn in list(globals().items()):
+        if name.startswith("test_"):
+            fn()
+            print("ok", name)

@@ -47,7 +47,8 @@ const browser = detectBrowser();
 const testIdAttr = appCfg.test_id_attribute || "data-testid";
 const viewport = appCfg.viewport || "1600x1000";
 
-const mcpArgs = ["-y", "@playwright/mcp@latest"];
+// Pinned: @latest would run whatever was published most recently on every start.
+const mcpArgs = ["-y", `@playwright/mcp@${process.env.QA_PLAYWRIGHT_MCP_VERSION || "0.0.87"}`];
 if (passthrough.length > 0) {
   mcpArgs.push(...passthrough);
 } else {
