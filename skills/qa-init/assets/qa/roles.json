@@ -1,0 +1,61 @@
+{
+  "default_password": "changeme",
+  "roles": [
+    {
+      "id": "viewer",
+      "title": "Read-Only Viewer",
+      "department": "Operations",
+      "test_account": "viewer@example.com",
+      "alternate_accounts": [],
+      "persona": "Stakeholder or wallboard screen monitoring dashboards, filters, and reports without modifying operational records.",
+      "allowed": [
+        "Log in, browse dashboards and detail views, filter/sort tables, and manage personal bookmarks"
+      ],
+      "forbidden": [
+        "Create, edit, approve, or delete any business records, settings, or users"
+      ]
+    },
+    {
+      "id": "operator",
+      "title": "Frontline Operator",
+      "department": "Operations",
+      "test_account": "operator@example.com",
+      "alternate_accounts": [],
+      "persona": "Daily hands-on employee executing assigned tasks, logging status updates, submitting measurements/entries, and adding operational notes.",
+      "allowed": [
+        "Execute assigned daily workflows, submit entries/notes, and update own task status"
+      ],
+      "forbidden": [
+        "Approve flagged exceptions, modify master configuration, delete core entities, or manage users/permissions"
+      ]
+    },
+    {
+      "id": "supervisor",
+      "title": "Team Supervisor",
+      "department": "Management",
+      "test_account": "supervisor@example.com",
+      "alternate_accounts": [],
+      "persona": "Shift or team lead reviewing flagged operator entries, resolving escalations, planning schedules, and exporting reports.",
+      "allowed": [
+        "Approve/review flagged items, manage schedules/assignments, edit team notes, and export PDF/CSV/XLSX reports"
+      ],
+      "forbidden": [
+        "Modify system-wide security settings or delete tenant-level configuration"
+      ]
+    },
+    {
+      "id": "admin",
+      "title": "System Administrator",
+      "department": "IT / Admin",
+      "test_account": "admin@example.com",
+      "alternate_accounts": [],
+      "persona": "Platform administrator configuring master data, formulas, roles, permissions, and system integrations.",
+      "allowed": [
+        "Full administrative access across all modules and settings"
+      ],
+      "forbidden": [
+        "Application must still validate all inputs, confirm destructive deletions, and never crash with unhandled 500 or TypeError exceptions"
+      ]
+    }
+  ]
+}

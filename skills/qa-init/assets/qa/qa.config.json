@@ -1,0 +1,51 @@
+{
+  "project_name": "My Web App",
+  "app": {
+    "base_url": "http://localhost:3000",
+    "healthcheck_urls": [
+      "http://localhost:3000"
+    ],
+    "auto_start_docker": true,
+    "start_command": "docker compose up -d",
+    "reset_command": "docker compose up -d --force-recreate",
+    "startup_timeout_sec": 300,
+    "test_id_attribute": "data-testid",
+    "viewport": "1600x1000",
+    "login": {
+      "verify_url": "",
+      "provision_command": ""
+    },
+    "ignored_console_patterns": []
+  },
+  "manual": {
+    "provider": "local",
+    "local_path": "docs/manual",
+    "github_wiki_repo": "",
+    "azure_wiki_name": "",
+    "azure_manual_root": "/User Manual"
+  },
+  "tracker": {
+    "provider": "github",
+    "github_repo": "",
+    "local_bugs_dir": "qa/bugs",
+    "azure_org": "",
+    "azure_project": "",
+    "azure_area_path": "",
+    "azure_sprint_branch_prefix": "sprints/",
+    "azure_iteration_prefix": "sprint-",
+    "default_labels": [
+      "qa-ai"
+    ]
+  },
+  "testing": {
+    "default_count": 5,
+    "cooldown_days": 7
+  },
+  "security_audit": {
+    "exclude_paths": [
+      "tests",
+      "e2e",
+      "__tests__"
+    ]
+  }
+}
