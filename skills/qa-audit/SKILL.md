@@ -7,7 +7,11 @@ description: "Schema 3 — Run a multi-pass source-code security audit powered b
 
 Orchestrates Cloudflare's `security-audit` skill (`.claude/skills/security-audit/SKILL.md`) and automatically publishes confirmed, non-refuted vulnerabilities to the configured issue tracker (`qa/qa.config.json`) and local SQLite database (`qa/local/usecases.db`).
 
-Run **autonomously without pausing for user confirmation**. Optional arguments (`$ARGUMENTS`):
+Run **autonomously without pausing for user confirmation**.
+
+> **Permissions:** the tools this workflow needs are pre-approved in `.claude/settings.json` (`python qa/qa_cli.py install-claude-settings`). Use them exactly as written here, with literal, unquoted `qa/...` paths and no shell variables, `&&` chains or `$(...)`, so no command ever stops at a permission prompt or is denied in a headless run.
+
+Optional arguments (`$ARGUMENTS`):
 - `full` (default) — Unit Review + second check + cross-unit pass across shipping application code
 - `diff [base_ref]` — Diff Review (`DIFF-REVIEW.md`) on branch changes
 - `unit <scope_path>` — Unit Review scoped to specific directory/files (`--scope <scope_path>`)
@@ -19,7 +23,8 @@ Run **autonomously without pausing for user confirmation**. Optional arguments (
    ```bash
    npx -y skills add https://github.com/cloudflare/security-audit-skill --skill security-audit -a claude-code -y
    ```
-   Create `OUT="qa/security/<YYYY-MM-DD_HHMMSS>"` and copy `.claude/skills/security-audit` into `$OUT/skill` so `SKILL_DIR="$OUT/skill"` is a pinned copy outside the audited source files.
+   Pick a timestamp `<ts>` (`YYYY-MM-DD_HHMMSS`). Below, `$OUT` always means the literal path `qa/security/<ts>`; write it out in every command, never as a shell variable. Run `mkdir -p qa/security/<ts>` then `cp -r .claude/skills/security-audit qa/security/<ts>/skill`, so the skill is a pinned copy outside the audited source files.
+   Every `node` call is `node qa/security/<ts>/skill/<script>.cjs ...` (unquoted). Write subagent results with the Write tool.
 
 2. **Execute Cloudflare `security-audit`:**
    - Read `qa/qa.config.json` (`security_audit.exclude_paths`) to build `--exclude` flags for test/fixture directories.

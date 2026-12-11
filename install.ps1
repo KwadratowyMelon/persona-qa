@@ -67,4 +67,9 @@ if ($addLines.Count -gt 0) {
     Add-Content -Path $gi -Value ("`n# Persona-QA local state`n" + ($addLines -join "`n") + "`n")
 }
 
+# Pre-approve the tools the QA skills use, so no workflow stops at a permission prompt.
+if (Get-Command python -ErrorAction SilentlyContinue) {
+    & python (Join-Path $TargetRoot "qa\qa_cli.py") install-claude-settings | Out-Null
+}
+
 Write-Host "[Persona-QA] Installed! Open Claude Code in $TargetRoot and run /qa-init (or .\qa\run.ps1 setup)." -ForegroundColor Green

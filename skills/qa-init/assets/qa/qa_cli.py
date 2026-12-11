@@ -17,6 +17,7 @@ import os
 import random
 import re
 import shutil
+import socket
 import sqlite3
 import subprocess
 import sys
@@ -47,6 +48,21 @@ STOPWORDS = {
 }
 
 _ADO_TOKEN_CACHE: tuple[str, str] | None = None
+
+# Everything /qa-generate, /qa-test and /qa-audit need, pre-approved so runs never stop at a permission
+# prompt (interactive) or a denial (headless -p). Paths are literal on purpose: the skills tell the agent
+# to use literal qa/... paths so these prefixes match, and nothing broader (any node/cp/mkdir) is granted.
+CLAUDE_ALLOW = [
+    "Edit(qa/**)",
+    "Write(qa/**)",
+    "Bash(python qa/qa_cli.py:*)",
+    "Bash(python3 qa/qa_cli.py:*)",
+    "Bash(mkdir -p qa/:*)",
+    "Bash(cp -r .claude/skills/security-audit qa/security/:*)",
+    "Bash(node qa/security/:*)",
+    "Bash(npx -y skills add https://github.com/cloudflare/security-audit-skill:*)",
+    "mcp__playwright",
+]
 STEP_NUM_RE = re.compile(r"^\d+[\.\)]\s*")
 
 
@@ -591,7 +607,7 @@ def ensure_github_wiki_clone(cfg: dict[str, Any]) -> Path:
     else:
         wiki_dir.parent.mkdir(parents=True, exist_ok=True)
         url = f"https://github.com/{repo_slug}.wiki.git"
-        res = subprocess.run(["git", "clone", url, str(wiki_dir)], capture_output=True, text=True)
+        res = subprocess.run(["git", "clone", url, str(wiki_dir)], capture_output=True, text=True, encoding="utf-8", errors="replace")
         if res.returncode != 0:
             raise RuntimeError(f"Failed to clone GitHub Wiki {url}: {res.stderr.strip()}")
     return wiki_dir
@@ -632,7 +648,7 @@ def ado_auth_header() -> str:
     res = subprocess.run(
         [az, "account", "get-access-token", "--resource", ADO_RESOURCE_ID, "--query", "accessToken", "-o", "tsv"],
         capture_output=True,
-        text=True,
+        text=True, encoding="utf-8", errors="replace",
     )
     if res.returncode != 0 or not res.stdout.strip():
         raise RuntimeError("Not logged into Azure CLI. Run: az login --use-device-code --allow-no-subscriptions")
@@ -899,7 +915,7 @@ def report_issue(
             ["gh", "issue", "list", *repo_args, "--state", "open", "--limit", "150", "--json", "number,title,state,labels,url",
              *(["--label", qa_label] if qa_label else [])],
             capture_output=True,
-            text=True,
+            text=True, encoding="utf-8", errors="replace",
         )
         open_issues = json.loads(res.stdout) if res.returncode == 0 and res.stdout.strip() else []
         best_dup = None
@@ -933,7 +949,7 @@ def report_issue(
         for lb in clean_tags:
             subprocess.run(["gh", "label", "create", lb, *repo_args, "--force"], capture_output=True)
         lbl_args = [arg for lb in clean_tags for arg in ("--label", lb)]
-        cr = subprocess.run(["gh", "issue", "create", *repo_args, "--title", title, "--body", body_md, *lbl_args], capture_output=True, text=True, check=True)
+        cr = subprocess.run(["gh", "issue", "create", *repo_args, "--title", title, "--body", body_md, *lbl_args], capture_output=True, text=True, encoding="utf-8", errors="replace", check=True)
         url = cr.stdout.strip().splitlines()[-1]
         num = url.rstrip("/").rsplit("/", 1)[-1]
         return {"action": "created", "provider": "github", "id": num, "url": url}
@@ -1034,7 +1050,7 @@ def report_issue(
     target = bugs_dir / f"{bug_id}.md"
     if dry_run:
         return {"action": "would_create", "provider": "local", "id": bug_id, "url": str(target)}
-    md_steps = "\n".join(f"{i}. {s}" for i, s in enumerate(steps, 1))
+    md_steps = "\n".join(f"{i}. {STEP_NUM_RE.sub('', s.strip())}" for i, s in enumerate(steps, 1))
     target.write_text(
         f"# {title}\n\n- **ID**: `{bug_id}` | **Severity**: `{severity}` | **Tags**: {', '.join(clean_tags)}\n"
         f"- **Role**: `{role or '-'}` (`{account or '-'}`) | **Use Case**: `{uc_id or '-'}` | **Commit**: `{branch}@{commit}`\n\n"
@@ -1254,7 +1270,8 @@ def cmd_pick(args: argparse.Namespace) -> None:
     where_sql, params = build_uc_filter(args)
     if not args.id and days > 0:
         cutoff = (dt.datetime.now(dt.timezone.utc).astimezone() - dt.timedelta(days=days)).isoformat(timespec="seconds")
-        cond = "(uc.last_tested IS NULL OR uc.last_tested < ?)"
+        # A blocked run never exercised the use case (stack down, no browser...), so it doesn't start the cooldown.
+        cond = "(uc.last_tested IS NULL OR uc.last_tested < ? OR uc.last_result = 'blocked')"
         where_sql = f"{where_sql} AND {cond}" if where_sql else f"WHERE {cond}"
         params.append(cutoff)
 
@@ -1276,7 +1293,9 @@ def cmd_pick(args: argparse.Namespace) -> None:
             "allowed": ri.get("allowed", []),
             "forbidden": ri.get("forbidden", []),
         }
-    print(json.dumps({"base_url": cfg["app"]["base_url"], "eligible_pool_size": len(candidates), "cooldown_days": days, "picked_count": len(picked), "use_cases": picked}, indent=2, ensure_ascii=False))
+    run_ts = dt.datetime.now().strftime("%Y%m%d-%H%M%S")
+    (LOCAL_DIR / "runs" / run_ts).mkdir(parents=True, exist_ok=True)  # so the agent never needs a shell mkdir
+    print(json.dumps({"base_url": cfg["app"]["base_url"], "run_ts": run_ts, "evidence_dir": f"qa/local/runs/{run_ts}", "eligible_pool_size": len(candidates), "cooldown_days": days, "picked_count": len(picked), "use_cases": picked}, indent=2, ensure_ascii=False))
 
 
 def cmd_record_run(args: argparse.Namespace) -> None:
@@ -1443,10 +1462,24 @@ def cmd_vuln_report(args: argparse.Namespace) -> None:
 
 
 def http_ready(url: str, timeout: float = 5.0) -> bool:
+    # Ask like a browser: Vite's dev server answers 404 to requests without an HTML Accept header,
+    # so a bare urllib probe never saw a running frontend as up.
+    req = urllib.request.Request(url, headers={"Accept": "text/html,*/*", "User-Agent": "persona-qa"})
     try:
-        with urllib.request.urlopen(url, timeout=timeout) as resp:
-            return 200 <= resp.status < 400
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return resp.status < 500
+    except urllib.error.HTTPError as exc:
+        return exc.code < 500  # the server answered; a 4xx is the app talking, not the app being down
     except Exception:
+        return False
+
+
+def port_open(url: str) -> bool:
+    u = urllib.parse.urlsplit(url)
+    try:
+        with socket.create_connection((u.hostname or "localhost", u.port or (443 if u.scheme == "https" else 80)), timeout=3):
+            return True
+    except OSError:
         return False
 
 
@@ -1486,11 +1519,15 @@ def cmd_stack_ensure(args: argparse.Namespace) -> None:
     if not args.reset_db and all(http_ready(u) for u in urls):
         print(json.dumps({"status": "already_up", "urls": urls, "elapsed_sec": round(time.time() - t0, 1)}, indent=2))
         return
-    if app.get("auto_start_docker", True):
+    # Every health URL already accepts connections: the stack is running but still warming up (a first
+    # request can take minutes). Starting it again would, from a git worktree, spin up a second compose
+    # project (named after the worktree folder) fighting the running one for the same ports. Just wait.
+    warming_up = not args.reset_db and all(port_open(u) for u in urls)
+    if app.get("auto_start_docker", True) and not warming_up:
         ensure_docker_daemon()
     start_cmd = app.get("reset_command") if args.reset_db and app.get("reset_command") else app.get("start_command", "")
-    if start_cmd:
-        res = subprocess.run(start_cmd, cwd=REPO_ROOT, shell=True, capture_output=True, text=True)
+    if start_cmd and not warming_up:
+        res = subprocess.run(start_cmd, cwd=REPO_ROOT, shell=True, capture_output=True, text=True, encoding="utf-8", errors="replace")
         if res.returncode != 0:
             raise RuntimeError(f"App start command failed: {res.stderr}")
     timeout = args.timeout or int(app.get("startup_timeout_sec", 300))
@@ -1501,6 +1538,20 @@ def cmd_stack_ensure(args: argparse.Namespace) -> None:
             return
         time.sleep(3)
     raise RuntimeError(f"App healthchecks {urls} did not become ready within {timeout}s.")
+
+
+def cmd_install_claude_settings(_args: argparse.Namespace) -> None:
+    """Merge CLAUDE_ALLOW and the playwright MCP approval into .claude/settings.json (idempotent)."""
+    path = REPO_ROOT / ".claude" / "settings.json"
+    data = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    perms = data.setdefault("permissions", {})
+    perms["allow"] = list(dict.fromkeys([*perms.get("allow", []), *CLAUDE_ALLOW]))
+    servers = data.setdefault("enabledMcpjsonServers", [])
+    if "playwright" not in servers:
+        servers.append("playwright")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8", newline="\n")
+    print(json.dumps({"settings": str(path), "allow": perms["allow"]}, indent=2))
 
 
 def cmd_role_ensure(args: argparse.Namespace) -> None:
@@ -1519,7 +1570,7 @@ def cmd_role_ensure(args: argparse.Namespace) -> None:
             if f"{{{key}}}" in prov and not re.fullmatch(r"[A-Za-z0-9_.@+-]+", val):
                 raise RuntimeError(f"{key} {val!r} has characters unsafe to put in provision_command (a shell command).")
         rendered = prov.replace("{role}", args.role).replace("{username}", username).replace("{password}", pw)
-        res = subprocess.run(rendered, cwd=REPO_ROOT, shell=True, capture_output=True, text=True)
+        res = subprocess.run(rendered, cwd=REPO_ROOT, shell=True, capture_output=True, text=True, encoding="utf-8", errors="replace")
         if res.returncode != 0:
             raise RuntimeError(f"role-ensure provision_command failed: {res.stderr}")
     print(json.dumps({"status": "ready", "role": args.role, "username": username, "password": pw}, indent=2))
@@ -1633,6 +1684,8 @@ def build_parser() -> argparse.ArgumentParser:
     pst.add_argument("--reset-db", action="store_true")
     pst.add_argument("--timeout", type=int)
 
+    sub.add_parser("install-claude-settings", help="Pre-approve the tools the QA skills use in .claude/settings.json")
+    sub.add_parser("claude-allow", help="Print the pre-approved tool rules, one per line (for --allowedTools)")
     pre = sub.add_parser("role-ensure", help="Verify or provision role test account")
     pre.add_argument("--role", required=True)
     pre.add_argument("--account")
@@ -1660,6 +1713,8 @@ COMMANDS = {
     "vuln-report": cmd_vuln_report,
     "stack-ensure": cmd_stack_ensure,
     "role-ensure": cmd_role_ensure,
+    "install-claude-settings": cmd_install_claude_settings,
+    "claude-allow": lambda _args: print("\n".join(CLAUDE_ALLOW)),
 }
 
 

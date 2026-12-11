@@ -107,6 +107,97 @@ def test_page_paths_cannot_escape() -> None:
         pass
 
 
+def test_claude_settings_merge_keeps_user_rules() -> None:
+    root = use_tmp_repo()
+    settings = root / ".claude/settings.json"
+    settings.parent.mkdir()
+    settings.write_text(json.dumps({"permissions": {"allow": ["Bash(npm test)"]}, "model": "x"}))
+    q.cmd_install_claude_settings(None)
+    q.cmd_install_claude_settings(None)  # idempotent
+    data = json.loads(settings.read_text())
+    assert data["model"] == "x"
+    assert data["permissions"]["allow"] == ["Bash(npm test)", *q.CLAUDE_ALLOW]
+    assert data["enabledMcpjsonServers"] == ["playwright"]
+
+
+def test_stack_ensure_waits_instead_of_starting_a_second_stack() -> None:
+    import socket
+    srv = socket.socket()
+    srv.bind(("127.0.0.1", 0))
+    srv.listen()  # accepts connections but never answers HTTP, like a backend still warming up
+    port = srv.getsockname()[1]
+    use_tmp_repo()
+    marker = q.REPO_ROOT / "started"
+    q.CONFIG_FILE.write_text(json.dumps({"app": {"healthcheck_urls": [f"http://127.0.0.1:{port}/"], "auto_start_docker": False,
+                                                   "start_command": f'python -c "open(r\'{marker}\', \'w\')"'}}))
+    try:
+        q.cmd_stack_ensure(SimpleNamespace(reset_db=False, timeout=2))
+        raise AssertionError("should time out")
+    except RuntimeError:
+        pass
+    finally:
+        srv.close()
+    assert not marker.exists(), "start_command ran although the stack was already listening"
+
+
+def test_http_ready_sees_a_vite_dev_server() -> None:
+    import http.server
+    import threading
+
+    class Vite(http.server.BaseHTTPRequestHandler):
+        def do_GET(self) -> None:  # Vite only falls back to index.html for HTML requests
+            self.send_response(200 if "text/html" in self.headers.get("Accept", "") else 404)
+            self.end_headers()
+
+        def log_message(self, *a) -> None:
+            pass
+
+    srv = http.server.HTTPServer(("127.0.0.1", 0), Vite)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        assert q.http_ready(f"http://127.0.0.1:{srv.server_port}/")
+    finally:
+        srv.shutdown()
+
+
+def test_pick_creates_evidence_dir_and_blocked_runs_skip_cooldown() -> None:
+    import contextlib
+    import io
+    use_tmp_repo()
+    q.USECASES_DIR.mkdir()
+    uc = {"id": "UC-1", "chapter": "C", "section_title": "S", "role": "r", "title": "T", "steps": ["a"], "expected_result": "e"}
+    (q.USECASES_DIR / "c.jsonl").write_text(json.dumps(uc) + "\n")
+    args = SimpleNamespace(count=1, days=7, id=None, role=None, chapter=None, section=None, type=None, priority=None,
+                           search=None, where=None, seed=1, status=None)
+
+    def pick() -> dict:
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            q.cmd_pick(args)
+        return json.loads(buf.getvalue())
+
+    def record(result: str) -> None:
+        with contextlib.redirect_stdout(io.StringIO()):
+            q.cmd_record_run(SimpleNamespace(uc_id="UC-1", result=result, tested_at=None, account=None, duration=None,
+                                             notes="", screenshot=None, bug_id=None, doc_updated=None))
+
+    out = pick()
+    assert (q.REPO_ROOT / out["evidence_dir"]).is_dir()
+    record("blocked")
+    assert pick()["picked_count"] == 1, "a blocked run must not start the cooldown"
+    record("pass")
+    assert pick()["picked_count"] == 0
+
+
+def test_local_bug_steps_are_numbered_once() -> None:
+    root = use_tmp_repo()
+    res = q.report_issue(q.load_config(), title="T", steps=["1. a", "2) b"], actual="x", expected="y", severity="3", priority=2,
+                         tags=[], marker_tag=None, role=None, account=None, uc_id=None, screenshots=[], system_info_extra="",
+                         iteration_override=None, dry_run=False)
+    md = (root / "qa/bugs" / f"{res['id']}.md").read_text(encoding="utf-8")
+    assert "1. a\n2. b" in md, md
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

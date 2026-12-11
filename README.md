@@ -62,7 +62,9 @@ Re-running the installer upgrades the harness. Any `qa/` file or same-named skil
 
 Run either **interactively** inside `claude` via slash commands, or **headlessly** via the cross-platform launchers (`.\qa\run.ps1` on Windows, `./qa/run.sh` on macOS/Linux).
 
-Headless runs do **not** use `--dangerously-skip-permissions`. The agent reads manual/wiki text that other people can edit, so a planted instruction must not be able to run arbitrary commands. Each workflow gets an `--allowedTools` list instead: `qa_cli.py`, `mkdir`, file edits under `qa/`, plus Playwright MCP for `test` and `node`/`cp`/subagents for `audit`. Any other tool call is denied.
+Everything is automatic except signing in to Azure (`az login`, device code, once) or GitHub (`gh auth login`). The launchers install a missing `az`/`gh` CLI (winget or Homebrew), start Docker Desktop and the app stack, and run Claude Code headless.
+
+No run ever stops at a permission prompt, and none uses `--dangerously-skip-permissions`: the agent reads manual/wiki text other people can edit, so a planted instruction must not be able to run arbitrary commands. Instead `python qa/qa_cli.py install-claude-settings` (run by the installers and launchers) pre-approves exactly what the skills use in `.claude/settings.json`: `qa_cli.py`, `mkdir -p qa/...`, file edits under `qa/`, the Playwright MCP server, and for audits `node qa/security/...` plus the pinned skill copy. The launchers also pass these rules as `--allowedTools`, because headless Claude Code ignores a project's allow rules until the folder has been trusted interactively once. The settings file makes the interactive `/qa-*` commands prompt-free after Claude Code's one-time "trust this folder" question.
 
 ### 1. Schema 1 — Generate Persona Use Cases from Your Manual (`/qa-generate`)
 

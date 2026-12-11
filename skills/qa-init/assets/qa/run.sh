@@ -44,7 +44,29 @@ if [[ "$MODE" == "audit" && ! -f ".claude/skills/security-audit/SKILL.md" ]]; th
   npx -y skills add https://github.com/cloudflare/security-audit-skill --skill security-audit -a claude-code -y
 fi
 
+# Missing tracker CLIs are installed silently; the only thing left to a human is signing in.
+install_cli() {  # <cmd> <brew formula> <winget id>
+  command -v "$1" >/dev/null 2>&1 && return 0
+  echo "[QA] Installing $1..."
+  if command -v brew >/dev/null 2>&1; then brew install "$2"
+  elif command -v winget >/dev/null 2>&1; then winget install -e --id "$3" --silent --accept-package-agreements --accept-source-agreements
+  fi
+  command -v "$1" >/dev/null 2>&1 || { echo "[QA] ERROR: could not install $1; install it manually." >&2; exit 1; }
+}
+
+PROVIDERS="$("$PY_BIN" -c 'import json,sys; c=json.load(open(sys.argv[1])); print(c.get("tracker",{}).get("provider","local"), c.get("manual",{}).get("provider","local"))' "$SCRIPT_DIR/qa.config.json" 2>/dev/null || echo "local local")"
+if [[ " $PROVIDERS " == *" github "* || " $PROVIDERS " == *" github-wiki "* ]]; then
+  install_cli gh gh GitHub.cli
+  gh auth status >/dev/null 2>&1 || gh auth login
+fi
+if [[ ( " $PROVIDERS " == *" azure-devops "* || " $PROVIDERS " == *" azure-wiki "* ) && -z "${AZURE_DEVOPS_EXT_PAT:-}${ADO_PAT:-}" ]]; then
+  install_cli az azure-cli Microsoft.AzureCLI
+  az account get-access-token --resource 499b84ac-1321-427f-aa17-267ca6975798 -o none >/dev/null 2>&1 \
+    || az login --use-device-code --allow-no-subscriptions -o none
+fi
+
 "$PY_BIN" "$SCRIPT_DIR/qa_cli.py" sync >/dev/null
+"$PY_BIN" "$SCRIPT_DIR/qa_cli.py" install-claude-settings >/dev/null
 
 if [[ "$MODE" == "setup" ]]; then
   echo "[QA] Setup complete and verified."
@@ -85,9 +107,10 @@ esac
 
 PROMPT="$(echo "$PROMPT" | sed 's/[[:space:]]*$//')"
 echo "[QA] Launching Claude Code: $PROMPT"
-# No --dangerously-skip-permissions: the agent reads wiki/manual text others can edit, so it only
-# gets the tools each workflow needs; anything else is denied in -p mode.
-ALLOWED=(Read Glob Grep "Edit(qa/**)" "Write(qa/**)" "Bash(python qa/qa_cli.py:*)" "Bash(python3 qa/qa_cli.py:*)" "Bash(mkdir:*)")
-[[ "$MODE" == "test" ]] && ALLOWED+=(mcp__playwright)
-[[ "$MODE" == "audit" ]] && ALLOWED+=("Bash(node:*)" "Bash(cp:*)" Task Agent)
-exec claude -p "$PROMPT" --allowedTools "${ALLOWED[@]}" --mcp-config "$REPO_ROOT/.mcp.json" "${MODEL_ARGS[@]}"
+# No --dangerously-skip-permissions: the agent reads wiki/manual text others can edit. The same rules as in
+# .claude/settings.json go on the command line too: headless Claude ignores a project's allow rules until the
+# folder has been trusted interactively once, which a fresh checkout or worktree never has.
+ALLOWED=()
+while IFS= read -r rule; do ALLOWED+=("${rule%$'\r'}"); done < <("$PY_BIN" "$SCRIPT_DIR/qa_cli.py" claude-allow)
+# ${arr[@]+...}: macOS bash 3.2 treats an empty array as unbound under set -u.
+exec claude -p "$PROMPT" --allowedTools "${ALLOWED[@]}" --mcp-config "$REPO_ROOT/.mcp.json" --strict-mcp-config ${MODEL_ARGS[@]+"${MODEL_ARGS[@]}"}
