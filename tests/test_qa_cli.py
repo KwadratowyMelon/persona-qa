@@ -1,5 +1,6 @@
 """Regression checks for qa_cli.py. Run: python tests/test_qa_cli.py (no dependencies)."""
 import json
+import subprocess
 import sqlite3
 import sys
 import tempfile
@@ -208,6 +209,25 @@ def test_reworded_bug_in_same_use_case_is_a_duplicate() -> None:
     assert again["action"] == "commented" and again["id"] == first["id"], again
     other = q.report_issue(cfg, title="Invoice shows wrong currency", marker_tag="uc:UC-BILL-001", **{**kw, "tags": ["uc:UC-BILL-001"]})
     assert other["action"] == "created", other
+
+
+def test_git_bash_rewritten_wiki_page_is_restored() -> None:
+    import os
+    import shutil
+    if not shutil.which("cygpath"):
+        return  # only Git Bash on Windows rewrites paths
+    root = subprocess.run(["cygpath", "-m", "/"], capture_output=True, text=True).stdout.strip().rstrip("/")
+    old = os.environ.get("MSYSTEM")
+    os.environ["MSYSTEM"] = "MINGW64"
+    try:
+        assert q.page_arg(root + "/User Manual/Orders") == "/User Manual/Orders"
+        assert q.page_arg("User Manual/Orders") == "User Manual/Orders"
+        assert q.page_arg("D:/elsewhere/page.md") == "D:/elsewhere/page.md"
+    finally:
+        if old is None:
+            os.environ.pop("MSYSTEM")
+        else:
+            os.environ["MSYSTEM"] = old
 
 
 if __name__ == "__main__":
