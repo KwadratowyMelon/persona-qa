@@ -146,9 +146,11 @@ switch ($Mode) {
 }
 
 Write-Host "[QA] Launching Claude Code: $Prompt" -ForegroundColor Green
-# No --dangerously-skip-permissions: the agent reads wiki/manual text others can edit. The tools the
-# workflows need are pre-approved in .claude/settings.json (install-claude-settings above), so nothing prompts.
-$claudeArgs = @("-p", $Prompt, "--mcp-config", $McpConfig, "--strict-mcp-config")
+# No --dangerously-skip-permissions: the agent reads wiki/manual text others can edit. The same rules as in
+# .claude/settings.json go on the command line too: headless Claude ignores a project's allow rules until the
+# folder has been trusted interactively once, which a fresh checkout or worktree never has.
+$allowed = @(& python (Join-Path $PSScriptRoot "qa_cli.py") claude-allow)
+$claudeArgs = @("-p", $Prompt, "--allowedTools") + $allowed + @("--mcp-config", $McpConfig, "--strict-mcp-config")
 if ($Model) { $claudeArgs += @("--model", $Model) }
 if ($ExtraArgs) { $claudeArgs += $ExtraArgs }
 
