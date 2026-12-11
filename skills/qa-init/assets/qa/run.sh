@@ -107,7 +107,10 @@ esac
 
 PROMPT="$(echo "$PROMPT" | sed 's/[[:space:]]*$//')"
 echo "[QA] Launching Claude Code: $PROMPT"
-# No --dangerously-skip-permissions: the agent reads wiki/manual text others can edit. The tools the
-# workflows need are pre-approved in .claude/settings.json (install-claude-settings above), so nothing prompts.
+# No --dangerously-skip-permissions: the agent reads wiki/manual text others can edit. The same rules as in
+# .claude/settings.json go on the command line too: headless Claude ignores a project's allow rules until the
+# folder has been trusted interactively once, which a fresh checkout or worktree never has.
+ALLOWED=()
+while IFS= read -r rule; do ALLOWED+=("${rule%$'\r'}"); done < <("$PY_BIN" "$SCRIPT_DIR/qa_cli.py" claude-allow)
 # ${arr[@]+...}: macOS bash 3.2 treats an empty array as unbound under set -u.
-exec claude -p "$PROMPT" --mcp-config "$REPO_ROOT/.mcp.json" --strict-mcp-config ${MODEL_ARGS[@]+"${MODEL_ARGS[@]}"}
+exec claude -p "$PROMPT" --allowedTools "${ALLOWED[@]}" --mcp-config "$REPO_ROOT/.mcp.json" --strict-mcp-config ${MODEL_ARGS[@]+"${MODEL_ARGS[@]}"}

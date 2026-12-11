@@ -1683,6 +1683,7 @@ def build_parser() -> argparse.ArgumentParser:
     pst.add_argument("--timeout", type=int)
 
     sub.add_parser("install-claude-settings", help="Pre-approve the tools the QA skills use in .claude/settings.json")
+    sub.add_parser("claude-allow", help="Print the pre-approved tool rules, one per line (for --allowedTools)")
     pre = sub.add_parser("role-ensure", help="Verify or provision role test account")
     pre.add_argument("--role", required=True)
     pre.add_argument("--account")
@@ -1711,6 +1712,7 @@ COMMANDS = {
     "stack-ensure": cmd_stack_ensure,
     "role-ensure": cmd_role_ensure,
     "install-claude-settings": cmd_install_claude_settings,
+    "claude-allow": lambda _args: print("\n".join(CLAUDE_ALLOW)),
 }
 
 
