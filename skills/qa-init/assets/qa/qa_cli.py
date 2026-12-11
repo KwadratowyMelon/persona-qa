@@ -1050,7 +1050,7 @@ def report_issue(
     target = bugs_dir / f"{bug_id}.md"
     if dry_run:
         return {"action": "would_create", "provider": "local", "id": bug_id, "url": str(target)}
-    md_steps = "\n".join(f"{i}. {s}" for i, s in enumerate(steps, 1))
+    md_steps = "\n".join(f"{i}. {STEP_NUM_RE.sub('', s.strip())}" for i, s in enumerate(steps, 1))
     target.write_text(
         f"# {title}\n\n- **ID**: `{bug_id}` | **Severity**: `{severity}` | **Tags**: {', '.join(clean_tags)}\n"
         f"- **Role**: `{role or '-'}` (`{account or '-'}`) | **Use Case**: `{uc_id or '-'}` | **Commit**: `{branch}@{commit}`\n\n"
