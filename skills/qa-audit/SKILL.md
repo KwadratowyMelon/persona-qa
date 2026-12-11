@@ -1,0 +1,41 @@
+---
+name: qa-audit
+description: "Schema 3 — Run a multi-pass source-code security audit powered by Cloudflare's security-audit skill, store full audit artifacts in gitignored qa/security/<timestamp>/, and publish confirmed vulnerabilities to GitHub Issues / Azure DevOps / Local Markdown plus the local SQLite database."
+---
+
+# Schema 3: Automated Source-Code Security Audit (`/qa-audit`)
+
+Orchestrates Cloudflare's `security-audit` skill (`.claude/skills/security-audit/SKILL.md`) and automatically publishes confirmed, non-refuted vulnerabilities to the configured issue tracker (`qa/qa.config.json`) and local SQLite database (`qa/local/usecases.db`).
+
+Run **autonomously without pausing for user confirmation**. Optional arguments (`$ARGUMENTS`):
+- `full` (default) — Unit Review + second check + cross-unit pass across shipping application code
+- `diff [base_ref]` — Diff Review (`DIFF-REVIEW.md`) on branch changes
+- `unit <scope_path>` — Unit Review scoped to specific directory/files (`--scope <scope_path>`)
+
+## Step-by-step Execution
+
+1. **Ensure `security-audit` is installed & create isolated gitignored workspace:**
+   If `.claude/skills/security-audit/SKILL.md` is missing, install it first:
+   ```bash
+   npx -y skills add https://github.com/cloudflare/security-audit-skill --skill security-audit -a claude-code -y
+   ```
+   Create `OUT="qa/security/<YYYY-MM-DD_HHMMSS>"` and copy `.claude/skills/security-audit` into `$OUT/skill` so `SKILL_DIR="$OUT/skill"` is a pinned copy outside the audited source files.
+
+2. **Execute Cloudflare `security-audit`:**
+   - Read `qa/qa.config.json` (`security_audit.exclude_paths`) to build `--exclude` flags for test/fixture directories.
+   - Follow `$OUT/skill/SKILL.md` and `$OUT/skill/UNIT-REVIEW.md` (or `DIFF-REVIEW.md` for `diff` mode) without pausing for interactive prompts:
+     1. `node "$OUT/skill/advise.cjs" --repo . <excludes>`
+     2. `node "$OUT/skill/unit-review/plan-units.cjs" --repo . --out "$OUT/plan" <excludes>` (add `--scope` if requested)
+     3. Review every unit packet `$OUT/plan/packets/u*.md` via parallel read-only subagents into `$OUT/results/<unit_id>.json`
+     4. Merge with `merge-units.cjs` (`--sarif "$OUT/report/audit.sarif"`), run the **second check** (`--check-severity low`) to eliminate false positives, run **cross-unit pass round 1**, and produce `$OUT/FINAL-REPORT.md` via `final-report.cjs`.
+
+3. **Publish confirmed vulnerabilities (deduplicated):**
+   ```bash
+   python qa/qa_cli.py vuln-report \
+     --findings-file "$OUT/report/findings.json" \
+     --audit-dir "$OUT"
+   ```
+   `vuln-report` skips findings marked `refuted`, `not_security`, `false_positive`, or `primitive`, deduplicates against open issues/work-items, creates or comments with exact `file:line`, attacker path, impact, and smallest fix, and logs to `local_vulnerabilities` in `qa/local/usecases.db`.
+
+4. **Output Summary:**
+   Print report paths, counts of candidates vs confirmed findings by severity, and links to created/updated tracker issues.

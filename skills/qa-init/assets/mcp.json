@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "playwright": {
+      "command": "node",
+      "args": [
+        "qa/mcp-playwright.cjs"
+      ]
+    }
+  }
+}

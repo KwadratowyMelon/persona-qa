@@ -1,0 +1,1618 @@
+#!/usr/bin/env python3
+"""Persona-QA: Role-Playing Exploratory QA & Security Audit CLI (zero third-party dependencies).
+
+Supports three pluggable documentation sources (local Markdown, GitHub Wiki, Azure DevOps Wiki)
+and three pluggable bug trackers (GitHub Issues, Azure DevOps Boards, Local Markdown) configured
+via qa/qa.config.json, backed by git-friendly JSONL + per-user local SQLite FTS5 search.
+"""
+from __future__ import annotations
+
+import argparse
+import base64
+import datetime as dt
+import getpass
+import html
+import json
+import os
+import random
+import re
+import shutil
+import sqlite3
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+from typing import Any
+
+QA_DIR = Path(__file__).resolve().parent
+REPO_ROOT = QA_DIR.parent
+CONFIG_FILE = QA_DIR / "qa.config.json"
+ROLES_FILE = QA_DIR / "roles.json"
+USECASES_DIR = QA_DIR / "usecases"
+USECASES_MD_DIR = QA_DIR / "usecases_md"
+LOCAL_DIR = QA_DIR / "local"
+DB_PATH = LOCAL_DIR / "usecases.db"
+LOCAL_STATUS_MD = LOCAL_DIR / "STATUS.md"
+
+ADO_RESOURCE_ID = "499b84ac-1321-427f-aa17-267ca6975798"
+
+STOPWORDS = {
+    "the", "a", "an", "on", "in", "to", "of", "for", "when", "is", "are", "not",
+    "does", "do", "after", "before", "with", "from", "and", "or", "by", "at", "be",
+    "it", "if", "can", "cannot", "unable", "while", "into", "get", "gets", "page",
+    "view", "tab", "button", "menu", "user", "app", "application",
+}
+
+_ADO_TOKEN_CACHE: tuple[str, str] | None = None
+STEP_NUM_RE = re.compile(r"^\d+[\.\)]\s*")
+
+
+# ---------------------------------------------------------------------------
+# Configuration & Basic Helpers
+# ---------------------------------------------------------------------------
+
+def load_config() -> dict[str, Any]:
+    defaults: dict[str, Any] = {
+        "project_name": REPO_ROOT.name,
+        "app": {
+            "base_url": "http://localhost:3000",
+            "healthcheck_urls": ["http://localhost:3000"],
+            "auto_start_docker": True,
+            "start_command": "docker compose up -d",
+            "reset_command": "docker compose up -d --force-recreate",
+            "startup_timeout_sec": 300,
+            "test_id_attribute": "data-testid",
+            "viewport": "1600x1000",
+            "login": {"verify_url": "", "provision_command": ""},
+            "ignored_console_patterns": [],
+        },
+        "manual": {
+            "provider": "local",
+            "local_path": "docs/manual",
+            "github_wiki_repo": "",
+            "azure_wiki_name": "",
+            "azure_manual_root": "/User Manual",
+        },
+        "tracker": {
+            "provider": "local",
+            "github_repo": "",
+            "local_bugs_dir": "qa/bugs",
+            "azure_org": "",
+            "azure_project": "",
+            "azure_area_path": "",
+            "azure_sprint_branch_prefix": "sprints/",
+            "azure_iteration_prefix": "sprint-",
+            "default_labels": ["qa-ai"],
+        },
+        "testing": {"default_count": 5, "cooldown_days": 7},
+        "security_audit": {"exclude_paths": ["tests", "e2e", "__tests__"]},
+    }
+    if not CONFIG_FILE.exists():
+        return defaults
+    raw = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
+    for k, v in raw.items():
+        if isinstance(v, dict) and isinstance(defaults.get(k), dict):
+            defaults[k].update(v)
+        else:
+            defaults[k] = v
+    return defaults
+
+
+def slugify(text: str) -> str:
+    s = re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")
+    return s or "section"
+
+
+def now_iso() -> str:
+    return dt.datetime.now(dt.timezone.utc).astimezone().isoformat(timespec="seconds")
+
+
+def git_out(*args: str, cwd: Path = REPO_ROOT) -> str:
+    res = subprocess.run(
+        ["git", *args],
+        cwd=cwd,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
+    return res.stdout.strip()
+
+
+def load_roles() -> dict[str, Any]:
+    if not ROLES_FILE.exists():
+        return {"default_password": "changeme", "roles": []}
+    return json.loads(ROLES_FILE.read_text(encoding="utf-8"))
+
+
+def roles_by_id() -> dict[str, dict[str, Any]]:
+    return {r["id"]: r for r in load_roles().get("roles", [])}
+
+
+# ---------------------------------------------------------------------------
+# SQLite + FTS5 + JSONL + Markdown Store
+# ---------------------------------------------------------------------------
+
+SCHEMA_SQL = """
+PRAGMA journal_mode=WAL;
+
+CREATE TABLE IF NOT EXISTS use_cases (
+    id TEXT PRIMARY KEY,
+    chapter TEXT NOT NULL,
+    doc_path TEXT NOT NULL,
+    section_number TEXT NOT NULL,
+    section_title TEXT NOT NULL,
+    manual_pages TEXT DEFAULT '',
+    role TEXT NOT NULL,
+    role_title TEXT NOT NULL,
+    test_account TEXT NOT NULL,
+    title TEXT NOT NULL,
+    type TEXT NOT NULL,
+    priority TEXT NOT NULL DEFAULT 'P2',
+    preconditions TEXT NOT NULL,
+    steps TEXT NOT NULL,
+    expected_result TEXT NOT NULL,
+    tags TEXT NOT NULL DEFAULT '[]',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    last_tested TEXT,
+    last_result TEXT,
+    last_run_by TEXT,
+    last_notes TEXT,
+    run_count INTEGER NOT NULL DEFAULT 0,
+    fail_count INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE INDEX IF NOT EXISTS idx_uc_role ON use_cases(role);
+CREATE INDEX IF NOT EXISTS idx_uc_chapter ON use_cases(chapter);
+CREATE INDEX IF NOT EXISTS idx_uc_last_tested ON use_cases(last_tested);
+CREATE INDEX IF NOT EXISTS idx_uc_priority ON use_cases(priority);
+CREATE INDEX IF NOT EXISTS idx_uc_type ON use_cases(type);
+
+CREATE VIRTUAL TABLE IF NOT EXISTS use_cases_fts USING fts5(
+    id, chapter, section_title, role, role_title, title,
+    preconditions, steps, expected_result, tags
+);
+
+CREATE TABLE IF NOT EXISTS test_runs (
+    run_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    uc_id TEXT NOT NULL,
+    tested_at TEXT NOT NULL,
+    result TEXT NOT NULL,
+    role TEXT NOT NULL,
+    account TEXT NOT NULL,
+    duration_sec REAL,
+    notes TEXT,
+    screenshots TEXT DEFAULT '[]',
+    bug_ids TEXT DEFAULT '[]',
+    doc_updates TEXT DEFAULT '[]',
+    git_branch TEXT,
+    git_commit TEXT,
+    tester TEXT
+);
+
+CREATE TABLE IF NOT EXISTS local_bugs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    external_id TEXT,
+    tracker_action TEXT NOT NULL,
+    external_url TEXT,
+    uc_id TEXT,
+    role TEXT,
+    title TEXT NOT NULL,
+    severity TEXT NOT NULL,
+    priority INTEGER NOT NULL,
+    iteration TEXT DEFAULT '',
+    repro_steps TEXT NOT NULL,
+    expected TEXT NOT NULL,
+    actual TEXT NOT NULL,
+    screenshot_path TEXT,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS local_vulnerabilities (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    audit_dir TEXT,
+    finding_key TEXT,
+    external_id TEXT,
+    tracker_action TEXT,
+    external_url TEXT,
+    title TEXT NOT NULL,
+    severity TEXT NOT NULL,
+    category TEXT,
+    file_path TEXT,
+    line_range TEXT,
+    summary TEXT,
+    remediation TEXT,
+    created_at TEXT NOT NULL
+);
+"""
+
+
+def open_db() -> sqlite3.Connection:
+    LOCAL_DIR.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(DB_PATH)
+    conn.row_factory = sqlite3.Row
+    conn.executescript(SCHEMA_SQL)
+    return conn
+
+
+def load_all_jsonl() -> list[dict[str, Any]]:
+    USECASES_DIR.mkdir(parents=True, exist_ok=True)
+    records: dict[str, dict[str, Any]] = {}
+    for p in sorted(USECASES_DIR.glob("*.jsonl")):
+        for line_no, raw in enumerate(p.read_text(encoding="utf-8").splitlines(), start=1):
+            raw = raw.strip()
+            if not raw:
+                continue
+            try:
+                obj = json.loads(raw)
+            except json.JSONDecodeError as exc:
+                raise RuntimeError(f"Invalid JSON in {p.name}:{line_no}: {exc}") from exc
+            records[obj["id"]] = obj
+    return [records[k] for k in sorted(records)]
+
+
+def write_chapter_jsonl(chapter: str, chapter_records: list[dict[str, Any]]) -> Path:
+    USECASES_DIR.mkdir(parents=True, exist_ok=True)
+    path = USECASES_DIR / f"{slugify(chapter)}.jsonl"
+    sorted_recs = sorted(chapter_records, key=lambda r: (r.get("section_number", ""), r["id"]))
+    lines = [json.dumps(r, ensure_ascii=False) for r in sorted_recs]
+    path.write_text("\n".join(lines) + ("\n" if lines else ""), encoding="utf-8", newline="\n")
+    return path
+
+
+def sync_db(conn: sqlite3.Connection | None = None) -> dict[str, int]:
+    own_conn = conn is None
+    if own_conn:
+        conn = open_db()
+    assert conn is not None
+    records = load_all_jsonl()
+    rmap = roles_by_id()
+    seen_ids: set[str] = set()
+    inserted, updated = 0, 0
+
+    for r in records:
+        uid = r["id"]
+        seen_ids.add(uid)
+        ri = rmap.get(r["role"], {})
+        role_title = r.get("role_title") or ri.get("title") or r["role"]
+        test_account = r.get("test_account") or ri.get("test_account") or "admin"
+        doc_path = r.get("doc_path") or r.get("wiki_path") or r["chapter"]
+        pre_json = json.dumps(r.get("preconditions", []) if isinstance(r.get("preconditions"), list) else [str(r.get("preconditions", ""))], ensure_ascii=False)
+        steps_json = json.dumps(r.get("steps", []) if isinstance(r.get("steps"), list) else [str(r.get("steps", ""))], ensure_ascii=False)
+        tags_json = json.dumps(r.get("tags", []), ensure_ascii=False)
+        ts = now_iso()
+
+        existing = conn.execute("SELECT id FROM use_cases WHERE id = ?", (uid,)).fetchone()
+        if existing is None:
+            conn.execute(
+                """
+                INSERT INTO use_cases (
+                    id, chapter, doc_path, section_number, section_title, manual_pages,
+                    role, role_title, test_account, title, type, priority,
+                    preconditions, steps, expected_result, tags, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    uid, r["chapter"], doc_path, str(r.get("section_number", "1")), r["section_title"],
+                    str(r.get("manual_pages", "")), r["role"], role_title, test_account, r["title"],
+                    r.get("type", "happy_path"), r.get("priority", "P2"), pre_json, steps_json,
+                    r["expected_result"], tags_json, r.get("created_at", ts), r.get("updated_at", ts),
+                ),
+            )
+            inserted += 1
+        else:
+            conn.execute(
+                """
+                UPDATE use_cases SET
+                    chapter = ?, doc_path = ?, section_number = ?, section_title = ?,
+                    manual_pages = ?, role = ?, role_title = ?, test_account = ?,
+                    title = ?, type = ?, priority = ?, preconditions = ?, steps = ?,
+                    expected_result = ?, tags = ?, updated_at = ?
+                WHERE id = ?
+                """,
+                (
+                    r["chapter"], doc_path, str(r.get("section_number", "1")), r["section_title"],
+                    str(r.get("manual_pages", "")), r["role"], role_title, test_account, r["title"],
+                    r.get("type", "happy_path"), r.get("priority", "P2"), pre_json, steps_json,
+                    r["expected_result"], tags_json, r.get("updated_at", ts), uid,
+                ),
+            )
+            updated += 1
+
+    db_ids = {row["id"] for row in conn.execute("SELECT id FROM use_cases").fetchall()}
+    removed_ids = db_ids - seen_ids
+    if removed_ids:
+        conn.executemany("DELETE FROM use_cases WHERE id = ?", [(i,) for i in removed_ids])
+
+    conn.execute("DELETE FROM use_cases_fts")
+    conn.execute(
+        """
+        INSERT INTO use_cases_fts (
+            id, chapter, section_title, role, role_title, title,
+            preconditions, steps, expected_result, tags
+        )
+        SELECT id, chapter, section_title, role, role_title, title,
+               preconditions, steps, expected_result, tags
+        FROM use_cases
+        """
+    )
+    conn.commit()
+    export_local_status(conn)
+    if own_conn:
+        conn.close()
+    return {"total": len(records), "inserted": inserted, "updated": updated, "removed": len(removed_ids)}
+
+
+def export_local_status(conn: sqlite3.Connection) -> None:
+    rows = conn.execute(
+        """
+        SELECT id, chapter, section_number, section_title, role, priority, type,
+               title, last_tested, last_result, run_count
+        FROM use_cases ORDER BY chapter, section_number, id
+        """
+    ).fetchall()
+    tested = sum(1 for r in rows if r["last_tested"])
+    passed = sum(1 for r in rows if r["last_result"] == "pass")
+    failed = sum(1 for r in rows if r["last_result"] == "fail")
+    lines = [
+        "# Local QA Test Execution Status (per-user, gitignored)",
+        "",
+        f"Updated: `{now_iso()}` | Total: **{len(rows)}** | Tested locally: **{tested}** (Pass: **{passed}**, Fail: **{failed}**)",
+        "",
+        "| ID | Last Tested | Result | Runs | Role | Prio | Type | Section | Title |",
+        "| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+    ]
+    for r in rows:
+        lines.append(
+            f"| `{r['id']}` | `{r['last_tested'] or 'never'}` | {(r['last_result'] or '-').upper()} | "
+            f"{r['run_count']} | `{r['role']}` | {r['priority']} | `{r['type']}` | "
+            f"{r['chapter']} / {r['section_title']} | {r['title']} |"
+        )
+    LOCAL_DIR.mkdir(parents=True, exist_ok=True)
+    LOCAL_STATUS_MD.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
+
+
+def export_markdown() -> dict[str, Any]:
+    cfg = load_config()
+    USECASES_MD_DIR.mkdir(parents=True, exist_ok=True)
+    records = load_all_jsonl()
+    by_chapter: dict[str, list[dict[str, Any]]] = {}
+    by_role: dict[str, int] = {}
+    for r in records:
+        by_chapter.setdefault(r["chapter"], []).append(r)
+        by_role[r["role"]] = by_role.get(r["role"], 0) + 1
+
+    index_lines = [
+        f"# {cfg['project_name']} — Role-Playing QA Use Case Catalog",
+        "",
+        f"Total use cases: **{len(records)}** across **{len(by_chapter)}** manual chapters and **{len(by_role)}** personas.",
+        "",
+        "> Search with `python qa/qa_cli.py query --search \"...\" --role ...` or SQL with `python qa/qa_cli.py sql \"SELECT ...\"`.",
+        "> Personal `last_tested` timestamps live in `qa/local/usecases.db` and `qa/local/STATUS.md` (gitignored).",
+        "",
+        "## Chapters",
+        "",
+        "| Chapter | Doc Source | Sections | Use Cases | File |",
+        "| --- | --- | --- | --- | --- |",
+    ]
+
+    written_files = []
+    for chapter in sorted(by_chapter):
+        crecs = sorted(by_chapter[chapter], key=lambda x: (x.get("section_number", ""), x["id"]))
+        slug = slugify(chapter)
+        md_file = USECASES_MD_DIR / f"{slug}.md"
+        written_files.append(md_file.name)
+        doc_path = crecs[0].get("doc_path") or crecs[0].get("wiki_path") or chapter
+        sections = sorted({(r.get("section_number", ""), r["section_title"]) for r in crecs})
+        index_lines.append(f"| **{chapter}** | `{doc_path}` | {len(sections)} | {len(crecs)} | [{slug}.md](./{slug}.md) |")
+
+        ch_lines = [
+            f"# {chapter} — Persona QA Use Cases",
+            "",
+            f"- **Doc Source**: `{doc_path}`",
+            f"- **Total Use Cases**: {len(crecs)} ({len(sections)} sections)",
+            "",
+        ]
+        by_sec: dict[tuple[str, str], list[dict[str, Any]]] = {}
+        for r in crecs:
+            by_sec.setdefault((str(r.get("section_number", "")), r["section_title"]), []).append(r)
+
+        for (sec_num, sec_title), srecs in sorted(by_sec.items()):
+            pages = next((r.get("manual_pages") for r in srecs if r.get("manual_pages")), "")
+            pg_suffix = f" *(p. {pages})*" if pages else ""
+            prefix = f"{sec_num} " if sec_num else ""
+            ch_lines.extend([f"## {prefix}{sec_title}{pg_suffix}", ""])
+            for r in srecs:
+                ch_lines.extend([
+                    f"### `{r['id']}` — {r['title']}",
+                    "",
+                    f"- **Role**: {r.get('role_title', r['role'])} (`{r['role']}`, login: `{r.get('test_account', '-')}`)",
+                    f"- **Type**: `{r.get('type', 'happy_path')}` | **Priority**: `{r.get('priority', 'P2')}`"
+                    + (f" | **Tags**: {', '.join(f'`{t}`' for t in r.get('tags', []))}" if r.get("tags") else ""),
+                ])
+                pre = r.get("preconditions") or []
+                if isinstance(pre, str):
+                    pre = [pre]
+                if pre:
+                    ch_lines.append("- **Preconditions**:")
+                    ch_lines.extend(f"  - {p}" for p in pre)
+                steps = r.get("steps") or []
+                if isinstance(steps, str):
+                    steps = [steps]
+                ch_lines.append("- **Steps**:")
+                for idx, st in enumerate(steps, start=1):
+                    ch_lines.append(f"  {idx}. {STEP_NUM_RE.sub('', str(st).strip())}")
+                ch_lines.extend([f"- **Expected Result**: {r['expected_result']}", ""])
+
+        md_file.write_text("\n".join(ch_lines).rstrip() + "\n", encoding="utf-8", newline="\n")
+
+    index_lines.extend(["", "## Coverage by Role", "", "| Role ID | Role Title | Default Login | Use Cases |", "| --- | --- | --- | --- |"])
+    rmap = roles_by_id()
+    for role_id, cnt in sorted(by_role.items(), key=lambda kv: (-kv[1], kv[0])):
+        ri = rmap.get(role_id, {})
+        index_lines.append(f"| `{role_id}` | {ri.get('title', role_id)} | `{ri.get('test_account', '-')}` | {cnt} |")
+    (USECASES_MD_DIR / "INDEX.md").write_text("\n".join(index_lines) + "\n", encoding="utf-8", newline="\n")
+    return {"chapters": len(by_chapter), "use_cases": len(records), "files": written_files}
+
+
+def row_to_dict(row: sqlite3.Row) -> dict[str, Any]:
+    d = dict(row)
+    for k in ("preconditions", "steps", "tags"):
+        if isinstance(d.get(k), str):
+            try:
+                d[k] = json.loads(d[k])
+            except json.JSONDecodeError:
+                pass
+    return d
+
+
+# ---------------------------------------------------------------------------
+# Documentation Providers: Local Markdown, GitHub Wiki, Azure DevOps Wiki
+# ---------------------------------------------------------------------------
+
+def split_markdown_into_leaf_sections(chapter_title: str, doc_path: str, chap_idx: int, content: str) -> list[dict[str, Any]]:
+    lines = content.splitlines()
+    heading_re = re.compile(r"^(#{1,4})\s+(.+?)\s*$")
+    stack: list[tuple[int, str]] = []
+    counters = [0, 0, 0, 0]
+    sections: list[dict[str, Any]] = []
+    cur_buf: list[str] = []
+    cur_meta: dict[str, Any] = {
+        "section_number": f"{chap_idx}.0",
+        "section_title": f"{chapter_title} (Overview)",
+    }
+
+    def flush() -> None:
+        text = "\n".join(cur_buf).strip()
+        if text:
+            imgs = re.findall(r"!\[[^\]]*\]\(([^)]+)\)", text)
+            sections.append(
+                {
+                    "chapter": chapter_title,
+                    "doc_path": doc_path,
+                    "section_number": cur_meta["section_number"],
+                    "section_title": cur_meta["section_title"],
+                    "image_count": len(imgs),
+                    "content": text,
+                }
+            )
+
+    for line in lines:
+        m = heading_re.match(line)
+        if m:
+            flush()
+            cur_buf = []
+            lvl, htitle = len(m.group(1)), m.group(2).strip()
+            while stack and stack[-1][0] >= lvl:
+                stack.pop()
+            stack.append((lvl, htitle))
+            rel_idx = max(0, min(3, lvl - 2))
+            counters[rel_idx] += 1
+            for j in range(rel_idx + 1, 4):
+                counters[j] = 0
+            nums = [str(chap_idx)] + [str(c) for c in counters[: rel_idx + 1] if c > 0]
+            cur_meta = {
+                "section_number": ".".join(nums),
+                "section_title": " > ".join(t for _, t in stack),
+            }
+        else:
+            cur_buf.append(line)
+    flush()
+    return sections
+
+
+def insert_ai_doc_block(current: str, title: str, body_text: str, under_heading: str | None, uc_id: str | None, img_md: str) -> str | None:
+    norm_title = re.sub(r"\s+", " ", title.strip().lower())
+    if norm_title in re.sub(r"\s+", " ", current.lower()):
+        return None
+    today = dt.date.today().isoformat()
+    uc_tag = f" | Discovered during `{uc_id}`" if uc_id else ""
+    quoted = "\n".join(f"> {ln}" if ln.strip() else ">" for ln in body_text.splitlines())
+    ai_block = f"### {title} *(Added by QA-AI)*\n\n> **[Added by QA-AI — {today}{uc_tag}]**\n{quoted}{img_md}\n"
+
+    if under_heading:
+        lines = current.splitlines()
+        target_norm = under_heading.strip().lower()
+        insert_at, target_lvl = None, 2
+        for i, ln in enumerate(lines):
+            m = re.match(r"^(#{1,4})\s+(.+?)\s*$", ln)
+            if not m:
+                continue
+            lvl, htxt = len(m.group(1)), m.group(2).strip().lower()
+            if insert_at is None and target_norm in htxt:
+                target_lvl = lvl
+                insert_at = len(lines)
+            elif insert_at is not None and lvl <= target_lvl:
+                insert_at = i
+                break
+        if insert_at is not None:
+            new_lines = lines[:insert_at] + ["", ai_block.rstrip(), ""] + lines[insert_at:]
+            return re.sub(r"\n{3,}", "\n\n", "\n".join(new_lines)).strip() + "\n"
+    return current.rstrip() + "\n\n" + ai_block
+
+
+def ensure_github_wiki_clone(cfg: dict[str, Any]) -> Path:
+    repo_slug = cfg["manual"].get("github_wiki_repo") or cfg["tracker"].get("github_repo")
+    if not repo_slug:
+        remote = git_out("remote", "get-url", "origin")
+        m = re.search(r"github\.com[:/]([^/]+/[^/.]+)", remote)
+        if not m:
+            raise RuntimeError("Set manual.github_wiki_repo ('owner/repo') in qa/qa.config.json.")
+        repo_slug = m.group(1)
+    wiki_dir = LOCAL_DIR / "github-wiki"
+    if (wiki_dir / ".git").exists():
+        subprocess.run(["git", "pull", "--ff-only"], cwd=wiki_dir, capture_output=True)
+    else:
+        wiki_dir.parent.mkdir(parents=True, exist_ok=True)
+        url = f"https://github.com/{repo_slug}.wiki.git"
+        res = subprocess.run(["git", "clone", url, str(wiki_dir)], capture_output=True, text=True)
+        if res.returncode != 0:
+            raise RuntimeError(f"Failed to clone GitHub Wiki {url}: {res.stderr.strip()}")
+    return wiki_dir
+
+
+# --- Azure DevOps Auth & HTTP ---
+
+def find_az() -> str:
+    if os.environ.get("AZ_CLI_PATH") and Path(os.environ["AZ_CLI_PATH"]).exists():
+        return os.environ["AZ_CLI_PATH"]
+    found = shutil.which("az") or shutil.which("az.cmd") or shutil.which("az.bat")
+    if found:
+        return found
+    for c in (
+        Path(r"C:\Program Files\Microsoft SDKs\Azure\CLI2\wbin\az.cmd"),
+        Path(r"C:\Program Files (x86)\Microsoft SDKs\Azure\CLI2\wbin\az.cmd"),
+        Path("/opt/homebrew/bin/az"),
+        Path("/usr/local/bin/az"),
+        Path("/usr/bin/az"),
+        Path.home() / ".azcli" / "Scripts" / "az.bat",
+        Path.home() / ".azcli" / "bin" / "az",
+    ):
+        if c.exists():
+            return str(c)
+    raise RuntimeError("Azure CLI ('az') not found and AZURE_DEVOPS_EXT_PAT is not set.")
+
+
+def ado_auth_header() -> str:
+    global _ADO_TOKEN_CACHE
+    if _ADO_TOKEN_CACHE:
+        return f"{_ADO_TOKEN_CACHE[0]} {_ADO_TOKEN_CACHE[1]}"
+    pat = os.environ.get("AZURE_DEVOPS_EXT_PAT") or os.environ.get("ADO_PAT")
+    if pat:
+        b64 = base64.b64encode(f":{pat}".encode("utf-8")).decode("ascii")
+        _ADO_TOKEN_CACHE = ("Basic", b64)
+        return f"Basic {b64}"
+    az = find_az()
+    res = subprocess.run(
+        [az, "account", "get-access-token", "--resource", ADO_RESOURCE_ID, "--query", "accessToken", "-o", "tsv"],
+        capture_output=True,
+        text=True,
+    )
+    if res.returncode != 0 or not res.stdout.strip():
+        raise RuntimeError("Not logged into Azure CLI. Run: az login --use-device-code --allow-no-subscriptions")
+    tok = res.stdout.strip()
+    _ADO_TOKEN_CACHE = ("Bearer", tok)
+    return f"Bearer {tok}"
+
+
+def ado_request(
+    cfg: dict[str, Any],
+    path_or_url: str,
+    *,
+    method: str = "GET",
+    body: Any = None,
+    content_type: str = "application/json",
+    extra_headers: dict[str, str] | None = None,
+    return_headers: bool = False,
+) -> Any:
+    org = cfg["tracker"]["azure_org"].rstrip("/")
+    proj = cfg["tracker"]["azure_project"]
+    url = path_or_url if path_or_url.startswith("http") else f"{org}/{proj}{path_or_url}"
+    headers = {"Authorization": ado_auth_header()}
+    data: bytes | None = None
+    if body is not None:
+        headers["Content-Type"] = content_type
+        if isinstance(body, (bytes, bytearray)):
+            data = bytes(body)
+        elif isinstance(body, str):
+            data = body.encode("utf-8")
+        else:
+            data = json.dumps(body).encode("utf-8")
+    if extra_headers:
+        headers.update(extra_headers)
+    req = urllib.request.Request(url, data=data, headers=headers, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=90) as resp:
+            raw = resp.read().decode("utf-8", errors="replace")
+            parsed = json.loads(raw) if raw.strip() else {}
+            return (parsed, dict(resp.headers.items())) if return_headers else parsed
+    except urllib.error.HTTPError as exc:
+        err_body = exc.read().decode("utf-8", errors="replace")
+        raise RuntimeError(f"ADO HTTP {exc.code} on {method} {url}: {err_body[:800]}") from exc
+
+
+def cmd_manual_sections(args: argparse.Namespace) -> None:
+    cfg = load_config()
+    provider = cfg["manual"]["provider"]
+    all_sections: list[dict[str, Any]] = []
+
+    if provider in ("local", "github-wiki"):
+        base = ensure_github_wiki_clone(cfg) if provider == "github-wiki" else (REPO_ROOT / cfg["manual"]["local_path"])
+        if not base.exists():
+            raise RuntimeError(f"Manual path does not exist: {base}")
+        files = [base] if base.is_file() else sorted(p for p in base.rglob("*.md") if p.name.lower() not in ("_sidebar.md", "_footer.md"))
+        for idx, fpath in enumerate(files, start=1):
+            chapter = fpath.stem.replace("-", " ")
+            if args.chapter and args.chapter.lower() not in chapter.lower():
+                continue
+            rel = fpath.relative_to(base.parent if base.is_file() else REPO_ROOT).as_posix() if provider == "local" else fpath.name
+            all_sections.extend(split_markdown_into_leaf_sections(chapter, rel, idx, fpath.read_text(encoding="utf-8")))
+    elif provider == "azure-wiki":
+        wiki = cfg["manual"]["azure_wiki_name"]
+        root = cfg["manual"].get("azure_manual_root", "/User Manual")
+        q = urllib.parse.urlencode({"path": root, "recursionLevel": "oneLevel", "includeContent": "true", "api-version": "7.1"})
+        tree = ado_request(cfg, f"/_apis/wiki/wikis/{wiki}/pages?{q}")
+        subpages = sorted(tree.get("subPages") or [], key=lambda p: p.get("order", 999))
+        if not subpages and tree.get("content"):
+            subpages = [tree]
+        for idx, sp in enumerate(subpages, start=1):
+            sp_path = sp["path"]
+            chapter = sp_path.rsplit("/", 1)[-1]
+            if args.chapter and args.chapter.lower() not in chapter.lower():
+                continue
+            pq = urllib.parse.urlencode({"path": sp_path, "recursionLevel": "none", "includeContent": "true", "api-version": "7.1"})
+            pdata = ado_request(cfg, f"/_apis/wiki/wikis/{wiki}/pages?{pq}")
+            all_sections.extend(split_markdown_into_leaf_sections(chapter, sp_path, idx, pdata.get("content") or ""))
+    else:
+        raise RuntimeError(f"Unsupported manual.provider: {provider}")
+
+    print(json.dumps({"provider": provider, "section_count": len(all_sections), "sections": all_sections}, indent=2, ensure_ascii=False))
+
+
+def cmd_manual_read(args: argparse.Namespace) -> None:
+    cfg = load_config()
+    provider = cfg["manual"]["provider"]
+    if provider == "local":
+        target = REPO_ROOT / args.page
+        print(target.read_text(encoding="utf-8"))
+    elif provider == "github-wiki":
+        wiki_dir = ensure_github_wiki_clone(cfg)
+        fname = args.page if args.page.endswith(".md") else f"{args.page}.md"
+        print((wiki_dir / fname).read_text(encoding="utf-8"))
+    elif provider == "azure-wiki":
+        wiki = cfg["manual"]["azure_wiki_name"]
+        q = urllib.parse.urlencode({"path": args.page, "recursionLevel": "none", "includeContent": "true", "api-version": "7.1"})
+        pdata = ado_request(cfg, f"/_apis/wiki/wikis/{wiki}/pages?{q}")
+        print(pdata.get("content") or "")
+
+
+def cmd_manual_update(args: argparse.Namespace) -> None:
+    cfg = load_config()
+    provider = cfg["manual"]["provider"]
+    body_text = Path(args.content_file).read_text(encoding="utf-8").strip() if args.content_file else (args.content or "").strip()
+    if not body_text:
+        raise RuntimeError("Provide --content or --content-file.")
+    stamp = dt.datetime.now().strftime("%Y%m%d-%H%M%S")
+
+    if provider in ("local", "github-wiki"):
+        wiki_dir = ensure_github_wiki_clone(cfg) if provider == "github-wiki" else None
+        if provider == "github-wiki":
+            assert wiki_dir is not None
+            fname = args.page if args.page.endswith(".md") else f"{args.page}.md"
+            target = wiki_dir / fname
+            assets_dir = wiki_dir / "assets"
+        else:
+            target = REPO_ROOT / args.page
+            assets_dir = target.parent / "assets"
+
+        current = target.read_text(encoding="utf-8") if target.exists() else f"# {args.page}\n"
+        img_md = ""
+        if args.screenshot and Path(args.screenshot).exists():
+            assets_dir.mkdir(parents=True, exist_ok=True)
+            src = Path(args.screenshot)
+            att_name = f"qa-ai-{stamp}-{slugify(src.stem)}{src.suffix or '.png'}"
+            shutil.copy2(src, assets_dir / att_name)
+            img_md = f"\n\n![{args.title}](./assets/{att_name})"
+
+        updated = insert_ai_doc_block(current, args.title, body_text, args.under_heading, args.uc_id, img_md)
+        if updated is None:
+            print(json.dumps({"status": "skipped_duplicate", "page": args.page, "title": args.title}, indent=2))
+            return
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(updated, encoding="utf-8", newline="\n")
+
+        if provider == "github-wiki" and wiki_dir is not None:
+            subprocess.run(["git", "add", "-A"], cwd=wiki_dir, check=True)
+            subprocess.run(["git", "commit", "-m", f"QA-AI: Document '{args.title}'"], cwd=wiki_dir, check=True)
+            subprocess.run(["git", "push"], cwd=wiki_dir, check=True)
+        print(json.dumps({"status": "updated", "provider": provider, "page": str(target), "title": args.title}, indent=2))
+
+    elif provider == "azure-wiki":
+        wiki = cfg["manual"]["azure_wiki_name"]
+        pq = urllib.parse.urlencode({"path": args.page, "recursionLevel": "none", "includeContent": "true", "api-version": "7.1"})
+        page, headers = ado_request(cfg, f"/_apis/wiki/wikis/{wiki}/pages?{pq}", return_headers=True)
+        etag = headers.get("ETag") or headers.get("etag") or ""
+        img_md = ""
+        if args.screenshot and Path(args.screenshot).exists():
+            src = Path(args.screenshot)
+            att_name = f"qa-ai-{stamp}-{slugify(src.stem)}{src.suffix or '.png'}"
+            aq = urllib.parse.urlencode({"name": att_name, "api-version": "7.1"})
+            ado_request(
+                cfg,
+                f"/_apis/wiki/wikis/{wiki}/attachments?{aq}",
+                method="PUT",
+                body=base64.b64encode(src.read_bytes()),
+                content_type="application/octet-stream",
+            )
+            img_md = f"\n\n![{args.title}](/.attachments/{att_name} =650x)"
+        updated = insert_ai_doc_block(page.get("content") or "", args.title, body_text, args.under_heading, args.uc_id, img_md)
+        if updated is None:
+            print(json.dumps({"status": "skipped_duplicate", "page": args.page, "title": args.title}, indent=2))
+            return
+        uq = urllib.parse.urlencode({"path": args.page, "comment": f"QA-AI: Document '{args.title}'", "api-version": "7.1"})
+        res = ado_request(
+            cfg,
+            f"/_apis/wiki/wikis/{wiki}/pages?{uq}",
+            method="PUT",
+            body={"content": updated},
+            extra_headers={"If-Match": etag},
+        )
+        print(json.dumps({"status": "updated", "provider": provider, "page": args.page, "remoteUrl": (res.get("page") or res).get("remoteUrl")}, indent=2))
+
+
+# ---------------------------------------------------------------------------
+# Issue Tracker Providers: GitHub Issues, Azure DevOps Boards, Local Markdown
+# ---------------------------------------------------------------------------
+
+def tokenize_title(text: str) -> set[str]:
+    return set(re.findall(r"[a-z0-9]{2,}", text.lower())) - STOPWORDS
+
+
+def title_similarity(a: str, b: str) -> float:
+    ta, tb = tokenize_title(a), tokenize_title(b)
+    if not ta or not tb:
+        return 0.0
+    inter = len(ta & tb)
+    return 0.6 * (inter / len(ta | tb)) + 0.4 * (inter / min(len(ta), len(tb)))
+
+
+def detect_ado_sprint(cfg: dict[str, Any], override: str | None = None) -> str:
+    proj = cfg["tracker"]["azure_project"]
+    if override:
+        return override if "\\" in override else f"{proj}\\{override}"
+    prefix = cfg["tracker"].get("azure_sprint_branch_prefix", "sprints/")
+    iter_prefix = cfg["tracker"].get("azure_iteration_prefix", "sprint-")
+    subprocess.run(["git", "fetch", "origin", "--quiet"], cwd=REPO_ROOT, capture_output=True, timeout=15)
+    refs = git_out("for-each-ref", "--format=%(refname:short)", f"refs/remotes/origin/{prefix}", f"refs/heads/{prefix}").splitlines()
+
+    ancestors: list[tuple[float, str]] = []
+    for ref in refs:
+        m = re.search(r"(\d+(?:\.\d+)?)$", ref.strip())
+        if not m:
+            continue
+        num, lbl = float(m.group(1)), m.group(1)
+        if subprocess.run(["git", "merge-base", "--is-ancestor", ref, "HEAD"], cwd=REPO_ROOT).returncode == 0:
+            ancestors.append((num, lbl))
+    if not ancestors:
+        return proj
+    best_lbl = max(ancestors, key=lambda x: x[0])[1]
+    return f"{proj}\\{iter_prefix}{best_lbl}"
+
+
+def report_issue(
+    cfg: dict[str, Any],
+    *,
+    title: str,
+    steps: list[str],
+    actual: str,
+    expected: str,
+    severity: str,
+    priority: int,
+    tags: list[str],
+    marker_tag: str | None,
+    role: str | None,
+    account: str | None,
+    uc_id: str | None,
+    screenshots: list[Path],
+    system_info_extra: str,
+    iteration_override: str | None,
+    dry_run: bool,
+) -> dict[str, Any]:
+    provider = cfg["tracker"]["provider"]
+    branch = git_out("branch", "--show-current")
+    commit = git_out("rev-parse", "--short", "HEAD")
+    clean_tags = list(dict.fromkeys(t.strip() for t in [*(cfg["tracker"].get("default_labels") or []), *tags] if t and t.strip()))
+
+    # --- 1. GITHUB ISSUES ---
+    if provider == "github":
+        repo_args = ["--repo", cfg["tracker"]["github_repo"]] if cfg["tracker"].get("github_repo") else []
+        res = subprocess.run(
+            ["gh", "issue", "list", *repo_args, "--state", "open", "--limit", "150", "--json", "number,title,state,labels,url"],
+            capture_output=True,
+            text=True,
+        )
+        open_issues = json.loads(res.stdout) if res.returncode == 0 and res.stdout.strip() else []
+        best_dup = None
+        for iss in open_issues:
+            ilabels = {lb.get("name", "").lower() for lb in iss.get("labels", [])}
+            sim = title_similarity(title, iss.get("title", ""))
+            exact = bool(marker_tag and marker_tag.lower() in ilabels)
+            score = 0.99 if (exact and marker_tag and marker_tag.startswith("sec:")) else (max(sim, 0.9) if (exact and sim >= 0.4) else sim)
+            if score >= 0.62 and (not best_dup or score > best_dup["score"]):
+                best_dup = {"id": str(iss["number"]), "title": iss["title"], "url": iss["url"], "score": round(score, 3)}
+
+        if dry_run:
+            return {"action": "would_comment" if best_dup else "would_create", "provider": "github", "duplicate": best_dup, "title": title, "tags": clean_tags}
+
+        md_steps = "\n".join(f"{i}. {STEP_NUM_RE.sub('', s.strip())}" for i, s in enumerate(steps, 1))
+        body_md = (
+            f"**Context:** Branch `{branch}` @ `{commit}`"
+            + (f" | Use Case: `{uc_id}`" if uc_id else "")
+            + (f" | Role: `{role}` (`{account or '-'}`)" if role else "")
+            + f" | Severity: `{severity}`\n\n"
+            f"### Reproduction Steps\n{md_steps}\n\n"
+            f"### Actual\n{actual}\n\n"
+            f"### Expected\n{expected}\n"
+            + (f"\n### System Info\n{system_info_extra}\n" if system_info_extra else "")
+        )
+        if best_dup:
+            subprocess.run(["gh", "issue", "comment", best_dup["id"], *repo_args, "--body", f"**[QA-AI Re-confirmed]** {title}\n\n{body_md}"], check=True)
+            return {"action": "commented", "provider": "github", "id": best_dup["id"], "url": best_dup["url"], "matched": best_dup}
+
+        for lb in clean_tags:
+            subprocess.run(["gh", "label", "create", lb, *repo_args, "--force"], capture_output=True)
+        lbl_args = [arg for lb in clean_tags for arg in ("--label", lb)]
+        cr = subprocess.run(["gh", "issue", "create", *repo_args, "--title", title, "--body", body_md, *lbl_args], capture_output=True, text=True, check=True)
+        url = cr.stdout.strip().splitlines()[-1]
+        num = url.rstrip("/").rsplit("/", 1)[-1]
+        return {"action": "created", "provider": "github", "id": num, "url": url}
+
+    # --- 2. AZURE DEVOPS BOARDS ---
+    if provider == "azure-devops":
+        proj = cfg["tracker"]["azure_project"]
+        area = cfg["tracker"].get("azure_area_path") or proj
+        iteration = detect_ado_sprint(cfg, iteration_override)
+        wiql = {
+            "query": (
+                f"SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = '{proj}' "
+                "AND [System.WorkItemType] = 'Bug' AND [System.State] NOT IN ('Closed', 'Removed') "
+                "ORDER BY [System.CreatedDate] DESC"
+            )
+        }
+        wres = ado_request(cfg, "/_apis/wit/wiql?$top=150&api-version=7.1", method="POST", body=wiql)
+        ids = [w["id"] for w in (wres.get("workItems") or [])][:150]
+        best_dup = None
+        if ids:
+            batch = ado_request(
+                cfg,
+                "/_apis/wit/workitemsbatch?api-version=7.1",
+                method="POST",
+                body={"ids": ids, "fields": ["System.Id", "System.Title", "System.State", "System.Tags"]},
+            )
+            for it in batch.get("value") or []:
+                f = it.get("fields") or {}
+                btags = {t.strip().lower() for t in (f.get("System.Tags") or "").split(";") if t.strip()}
+                sim = title_similarity(title, f.get("System.Title", ""))
+                exact = bool(marker_tag and marker_tag.lower() in btags)
+                score = 0.99 if (exact and marker_tag and marker_tag.startswith("sec:")) else (max(sim, 0.9) if (exact and sim >= 0.4) else sim)
+                if score >= 0.62 and (not best_dup or score > best_dup["score"]):
+                    best_dup = {"id": str(it["id"]), "title": f.get("System.Title", ""), "score": round(score, 3)}
+
+        if dry_run:
+            return {"action": "would_comment" if best_dup else "would_create", "provider": "azure-devops", "duplicate": best_dup, "iteration": iteration, "title": title}
+
+        att_urls: list[tuple[str, str]] = []
+        for sp in screenshots:
+            if sp and sp.exists():
+                aq = urllib.parse.urlencode({"fileName": sp.name, "api-version": "7.1"})
+                up = ado_request(cfg, f"/_apis/wit/attachments?{aq}", method="POST", body=sp.read_bytes(), content_type="application/octet-stream")
+                att_urls.append((sp.name, up["url"]))
+
+        ol = "<ol>" + "".join(f"<li>{html.escape(STEP_NUM_RE.sub('', s.strip()))}</li>" for s in steps) + "</ol>"
+        imgs_html = "".join(f'<div><p><b>{html.escape(n)}</b>:</p><img src="{u}" style="max-width:100%;" /></div>' for n, u in att_urls)
+        repro_html = (
+            f"<p>Branch: <code>{html.escape(branch)}@{html.escape(commit)}</code>"
+            + (f" | UC: <code>{html.escape(uc_id)}</code>" if uc_id else "")
+            + (f" | Role: <code>{html.escape(role)}</code>" if role else "")
+            + f"</p><p><b>Reproduction steps:</b></p>{ol}"
+            f"<p><b>Actual:</b><br/>{html.escape(actual).replace(chr(10), '<br/>')}</p>"
+            f"<p><b>Expected:</b><br/>{html.escape(expected).replace(chr(10), '<br/>')}</p>{imgs_html}"
+        )
+        org = cfg["tracker"]["azure_org"].rstrip("/")
+        if best_dup:
+            wid = best_dup["id"]
+            ops: list[dict[str, Any]] = [{"op": "add", "path": "/fields/System.History", "value": f"<p><b>[QA-AI Re-confirmed]</b> {html.escape(title)}</p>{repro_html}"}]
+            for n, u in att_urls:
+                ops.append({"op": "add", "path": "/relations/-", "value": {"rel": "AttachedFile", "url": u, "attributes": {"comment": n}}})
+            ado_request(cfg, f"/_apis/wit/workitems/{wid}?api-version=7.1", method="PATCH", body=ops, content_type="application/json-patch+json")
+            return {"action": "commented", "provider": "azure-devops", "id": wid, "url": f"{org}/{proj}/_workitems/edit/{wid}", "iteration": iteration}
+
+        ops = [
+            {"op": "add", "path": "/fields/System.Title", "value": title.strip()},
+            {"op": "add", "path": "/fields/System.AreaPath", "value": area},
+            {"op": "add", "path": "/fields/System.IterationPath", "value": iteration},
+            {"op": "add", "path": "/fields/Microsoft.VSTS.Common.Severity", "value": severity},
+            {"op": "add", "path": "/fields/Microsoft.VSTS.Common.Priority", "value": int(priority)},
+            {"op": "add", "path": "/fields/System.Tags", "value": "; ".join(clean_tags)},
+            {"op": "add", "path": "/fields/Microsoft.VSTS.TCM.ReproSteps", "value": repro_html},
+            {"op": "add", "path": "/fields/Microsoft.VSTS.TCM.SystemInfo", "value": html.escape(system_info_extra)},
+        ]
+        for n, u in att_urls:
+            ops.append({"op": "add", "path": "/relations/-", "value": {"rel": "AttachedFile", "url": u, "attributes": {"comment": n}}})
+        cr = ado_request(cfg, "/_apis/wit/workitems/$Bug?api-version=7.1", method="POST", body=ops, content_type="application/json-patch+json")
+        wid = str(cr["id"])
+        return {"action": "created", "provider": "azure-devops", "id": wid, "url": f"{org}/{proj}/_workitems/edit/{wid}", "iteration": iteration}
+
+    # --- 3. LOCAL MARKDOWN BUGS ---
+    bugs_dir = REPO_ROOT / cfg["tracker"].get("local_bugs_dir", "qa/bugs")
+    bugs_dir.mkdir(parents=True, exist_ok=True)
+    existing_files = sorted(bugs_dir.glob("BUG-*.md"))
+    for bf in existing_files:
+        txt = bf.read_text(encoding="utf-8")
+        first_line = txt.splitlines()[0].lstrip("# ").strip() if txt.splitlines() else ""
+        if title_similarity(title, first_line) >= 0.62:
+            if dry_run:
+                return {"action": "would_comment", "provider": "local", "id": bf.stem, "url": str(bf)}
+            bf.write_text(txt.rstrip() + f"\n\n---\n**Re-confirmed ({now_iso()} @ `{commit}`):** {actual}\n", encoding="utf-8", newline="\n")
+            return {"action": "commented", "provider": "local", "id": bf.stem, "url": str(bf)}
+
+    bug_id = f"BUG-{len(existing_files) + 1:04d}"
+    target = bugs_dir / f"{bug_id}.md"
+    if dry_run:
+        return {"action": "would_create", "provider": "local", "id": bug_id, "url": str(target)}
+    md_steps = "\n".join(f"{i}. {s}" for i, s in enumerate(steps, 1))
+    target.write_text(
+        f"# {title}\n\n- **ID**: `{bug_id}` | **Severity**: `{severity}` | **Tags**: {', '.join(clean_tags)}\n"
+        f"- **Role**: `{role or '-'}` (`{account or '-'}`) | **Use Case**: `{uc_id or '-'}` | **Commit**: `{branch}@{commit}`\n\n"
+        f"## Reproduction Steps\n{md_steps}\n\n## Actual\n{actual}\n\n## Expected\n{expected}\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    return {"action": "created", "provider": "local", "id": bug_id, "url": str(target)}
+
+
+# ---------------------------------------------------------------------------
+# CLI Commands
+# ---------------------------------------------------------------------------
+
+def cmd_sync(_args: argparse.Namespace) -> None:
+    print(json.dumps(sync_db(), indent=2))
+
+
+def cmd_export_md(_args: argparse.Namespace) -> None:
+    sync_db()
+    print(json.dumps(export_markdown(), indent=2))
+
+
+def cmd_roles(args: argparse.Namespace) -> None:
+    roles = load_roles().get("roles", [])
+    if args.role:
+        roles = [r for r in roles if r["id"] == args.role]
+    if args.format == "json":
+        print(json.dumps(roles, indent=2, ensure_ascii=False))
+        return
+    for r in roles:
+        print(f"{r['id']:24s} | acct={r.get('test_account', '-'):26s} | {r['title']}")
+
+
+def cmd_upsert_uc(args: argparse.Namespace) -> None:
+    raw = (Path(args.file).read_text(encoding="utf-8") if args.file else sys.stdin.read()).strip()
+    if not raw:
+        raise RuntimeError("No input provided to upsert-uc")
+    if raw.startswith("["):
+        incoming = json.loads(raw)
+    elif raw.startswith("{") and "\n{" not in raw:
+        obj = json.loads(raw)
+        incoming = obj["use_cases"] if isinstance(obj, dict) and "use_cases" in obj else [obj]
+    else:
+        incoming = [json.loads(ln) for ln in raw.splitlines() if ln.strip()]
+
+    required = ("id", "chapter", "section_title", "role", "title", "steps", "expected_result")
+    rmap = roles_by_id()
+    existing_all = {r["id"]: r for r in load_all_jsonl()}
+    ts = now_iso()
+
+    for rec in incoming:
+        missing = [k for k in required if not rec.get(k)]
+        if missing:
+            raise RuntimeError(f"Use case {rec.get('id', '?')} missing required fields: {missing}")
+        ri = rmap.get(rec["role"], {})
+        prev = existing_all.get(rec["id"], {})
+        existing_all[str(rec["id"]).strip()] = {
+            "id": str(rec["id"]).strip(),
+            "chapter": str(rec["chapter"]).strip(),
+            "doc_path": str(rec.get("doc_path") or rec.get("wiki_path") or prev.get("doc_path") or rec["chapter"]).strip(),
+            "section_number": str(rec.get("section_number", prev.get("section_number", "1"))).strip(),
+            "section_title": str(rec["section_title"]).strip(),
+            "manual_pages": str(rec.get("manual_pages", prev.get("manual_pages", ""))).strip(),
+            "role": str(rec["role"]).strip(),
+            "role_title": str(rec.get("role_title") or ri.get("title") or rec["role"]).strip(),
+            "test_account": str(rec.get("test_account") or ri.get("test_account") or "admin").strip(),
+            "title": str(rec["title"]).strip(),
+            "type": str(rec.get("type", "happy_path")).strip(),
+            "priority": str(rec.get("priority", "P2")).strip(),
+            "preconditions": rec.get("preconditions") if isinstance(rec.get("preconditions"), list) else ([str(rec["preconditions"])] if rec.get("preconditions") else []),
+            "steps": rec["steps"] if isinstance(rec["steps"], list) else [str(rec["steps"])],
+            "expected_result": str(rec["expected_result"]).strip(),
+            "tags": rec.get("tags") if isinstance(rec.get("tags"), list) else [],
+            "created_at": prev.get("created_at", ts),
+            "updated_at": ts,
+        }
+
+    by_chapter: dict[str, list[dict[str, Any]]] = {}
+    for r in existing_all.values():
+        by_chapter.setdefault(r["chapter"], []).append(r)
+    for ch, crecs in by_chapter.items():
+        write_chapter_jsonl(ch, crecs)
+
+    print(json.dumps({"upserted": len(incoming), "db": sync_db(), "md": export_markdown()}, indent=2))
+
+
+def build_uc_filter(args: argparse.Namespace) -> tuple[str, list[Any]]:
+    clauses: list[str] = []
+    params: list[Any] = []
+    if getattr(args, "id", None):
+        ids = [x.strip() for x in args.id.split(",") if x.strip()]
+        clauses.append(f"uc.id IN ({','.join('?' for _ in ids)})")
+        params.extend(ids)
+    if getattr(args, "role", None):
+        clauses.append("(uc.role = ? OR LOWER(uc.role_title) LIKE ?)")
+        params.extend([args.role, f"%{args.role.lower()}%"])
+    if getattr(args, "chapter", None):
+        clauses.append("LOWER(uc.chapter) LIKE ?")
+        params.append(f"%{args.chapter.lower()}%")
+    if getattr(args, "section", None):
+        clauses.append("(LOWER(uc.section_title) LIKE ? OR uc.section_number LIKE ?)")
+        params.extend([f"%{args.section.lower()}%", f"{args.section}%"])
+    if getattr(args, "type", None):
+        clauses.append("uc.type = ?")
+        params.append(args.type)
+    if getattr(args, "priority", None):
+        clauses.append("uc.priority = ?")
+        params.append(args.priority.upper())
+    if getattr(args, "search", None):
+        tokens = [re.sub(r'["\'()*:]', "", t) for t in args.search.split()]
+        tokens = [t for t in tokens if t]
+        if tokens:
+            clauses.append("uc.id IN (SELECT id FROM use_cases_fts WHERE use_cases_fts MATCH ?)")
+            params.append(" AND ".join(f'"{t}"*' for t in tokens))
+    status = getattr(args, "status", None)
+    stale_days = getattr(args, "stale_days", 7)
+    if status == "untested":
+        clauses.append("uc.last_tested IS NULL")
+    elif status == "tested":
+        clauses.append("uc.last_tested IS NOT NULL")
+    elif status == "passed":
+        clauses.append("uc.last_result = 'pass'")
+    elif status == "failed":
+        clauses.append("uc.last_result = 'fail'")
+    elif status == "stale":
+        cutoff = (dt.datetime.now(dt.timezone.utc).astimezone() - dt.timedelta(days=stale_days)).isoformat(timespec="seconds")
+        clauses.append("(uc.last_tested IS NULL OR uc.last_tested < ?)")
+        params.append(cutoff)
+    if getattr(args, "where", None):
+        clauses.append(f"({args.where})")
+    return (("WHERE " + " AND ".join(clauses)) if clauses else ""), params
+
+
+def cmd_query(args: argparse.Namespace) -> None:
+    conn = open_db()
+    sync_db(conn)
+    where_sql, params = build_uc_filter(args)
+    rows = [row_to_dict(r) for r in conn.execute(f"SELECT uc.* FROM use_cases uc {where_sql} ORDER BY uc.chapter, uc.section_number, uc.id LIMIT ?", [*params, args.limit]).fetchall()]
+    conn.close()
+    if args.format == "json":
+        print(json.dumps(rows, indent=2, ensure_ascii=False))
+        return
+    if args.format == "md":
+        for r in rows:
+            print(f"### `{r['id']}` [{r['priority']}/{r['type']}] {r['title']}\n- Role: `{r['role']}` (`{r['test_account']}`) | Last tested: `{r['last_tested'] or 'never'}`")
+            for idx, st in enumerate(r["steps"], 1):
+                print(f"  {idx}. {st}")
+            print(f"- Expected: {r['expected_result']}\n")
+        return
+    print(f"Found {len(rows)} use case(s):")
+    for r in rows:
+        print(f"{r['id']:14s} | {(r['last_tested'] or 'never')[:19]:19s} | {(r['last_result'] or '-')[:6]:6s} | {r['priority']:2s} | {r['type']:11s} | {r['role']:20s} | {r['chapter']} > {r['section_title']} :: {r['title']}")
+
+
+def cmd_sql(args: argparse.Namespace) -> None:
+    q = args.query.strip()
+    if not re.match(r"^(SELECT|WITH|PRAGMA|EXPLAIN)\b", q, re.I):
+        raise RuntimeError("Only read-only SELECT/WITH/PRAGMA/EXPLAIN queries are allowed.")
+    conn = open_db()
+    sync_db(conn)
+    rows = [dict(r) for r in conn.execute(q).fetchall()]
+    conn.close()
+    if args.format == "json":
+        print(json.dumps(rows, indent=2, ensure_ascii=False))
+        return
+    if not rows:
+        print("(0 rows)")
+        return
+    cols = list(rows[0].keys())
+    widths = {c: max(len(c), *(min(60, len(str(r.get(c, "")))) for r in rows)) for c in cols}
+    print(" | ".join(c.ljust(widths[c]) for c in cols))
+    print("-+-".join("-" * widths[c] for c in cols))
+    for r in rows:
+        print(" | ".join(str(r.get(c, ""))[:60].ljust(widths[c]) for c in cols))
+
+
+def cmd_stats(_args: argparse.Namespace) -> None:
+    cfg = load_config()
+    days = int(cfg["testing"].get("cooldown_days", 7))
+    conn = open_db()
+    sync_db(conn)
+    cutoff = (dt.datetime.now(dt.timezone.utc).astimezone() - dt.timedelta(days=days)).isoformat(timespec="seconds")
+    summary = dict(
+        conn.execute(
+            """
+            SELECT COUNT(*) AS total,
+                   SUM(CASE WHEN last_tested IS NULL THEN 1 ELSE 0 END) AS never_tested,
+                   SUM(CASE WHEN last_tested IS NOT NULL AND last_tested >= ? THEN 1 ELSE 0 END) AS tested_recently,
+                   SUM(CASE WHEN last_tested IS NULL OR last_tested < ? THEN 1 ELSE 0 END) AS eligible_now,
+                   SUM(CASE WHEN last_result = 'pass' THEN 1 ELSE 0 END) AS last_pass,
+                   SUM(CASE WHEN last_result = 'fail' THEN 1 ELSE 0 END) AS last_fail,
+                   COUNT(DISTINCT chapter) AS chapters,
+                   COUNT(DISTINCT section_title) AS sections,
+                   COUNT(DISTINCT role) AS roles
+            FROM use_cases
+            """,
+            (cutoff, cutoff),
+        ).fetchone()
+    )
+    by_ch = [dict(r) for r in conn.execute("SELECT chapter, COUNT(*) AS total, SUM(last_tested IS NOT NULL) AS tested, SUM(last_result = 'fail') AS failed FROM use_cases GROUP BY chapter ORDER BY chapter").fetchall()]
+    runs_cnt = conn.execute("SELECT COUNT(*) FROM test_runs").fetchone()[0]
+    bugs_cnt = conn.execute("SELECT COUNT(*) FROM local_bugs").fetchone()[0]
+    vulns_cnt = conn.execute("SELECT COUNT(*) FROM local_vulnerabilities").fetchone()[0]
+    conn.close()
+    print(json.dumps({"project": cfg["project_name"], "summary": summary, "local_runs": runs_cnt, "local_bugs": bugs_cnt, "local_vulnerabilities": vulns_cnt, "by_chapter": by_ch}, indent=2))
+
+
+def cmd_pick(args: argparse.Namespace) -> None:
+    cfg = load_config()
+    count = args.count if args.count is not None else int(cfg["testing"].get("default_count", 5))
+    days = args.days if args.days is not None else int(cfg["testing"].get("cooldown_days", 7))
+    conn = open_db()
+    sync_db(conn)
+    where_sql, params = build_uc_filter(args)
+    if not args.id and days > 0:
+        cutoff = (dt.datetime.now(dt.timezone.utc).astimezone() - dt.timedelta(days=days)).isoformat(timespec="seconds")
+        cond = "(uc.last_tested IS NULL OR uc.last_tested < ?)"
+        where_sql = f"{where_sql} AND {cond}" if where_sql else f"WHERE {cond}"
+        params.append(cutoff)
+
+    candidates = [row_to_dict(r) for r in conn.execute(f"SELECT uc.* FROM use_cases uc {where_sql}", params).fetchall()]
+    conn.close()
+    rng = random.Random(args.seed) if args.seed is not None else random.SystemRandom()
+    picked = candidates if len(candidates) <= count else rng.sample(candidates, count)
+
+    roles_data = load_roles()
+    default_pw = roles_data.get("default_password", "changeme")
+    rmap = {r["id"]: r for r in roles_data.get("roles", [])}
+    for uc in picked:
+        ri = rmap.get(uc["role"], {})
+        uc["role_details"] = {
+            "persona": ri.get("persona", ""),
+            "username": uc.get("test_account") or ri.get("test_account", ""),
+            "password": ri.get("password") or default_pw,
+            "alternate_accounts": ri.get("alternate_accounts", []),
+            "allowed": ri.get("allowed", []),
+            "forbidden": ri.get("forbidden", []),
+        }
+    print(json.dumps({"base_url": cfg["app"]["base_url"], "eligible_pool_size": len(candidates), "cooldown_days": days, "picked_count": len(picked), "use_cases": picked}, indent=2, ensure_ascii=False))
+
+
+def cmd_record_run(args: argparse.Namespace) -> None:
+    conn = open_db()
+    sync_db(conn)
+    uc = conn.execute("SELECT * FROM use_cases WHERE id = ?", (args.uc_id,)).fetchone()
+    if not uc:
+        conn.close()
+        raise RuntimeError(f"Unknown use case ID: {args.uc_id}")
+    ts = args.tested_at or now_iso()
+    res = args.result.lower()
+    branch = git_out("branch", "--show-current")
+    commit = git_out("rev-parse", "--short", "HEAD")
+    tester = getpass.getuser()
+    cur = conn.execute(
+        """
+        INSERT INTO test_runs (
+            uc_id, tested_at, result, role, account, duration_sec, notes,
+            screenshots, bug_ids, doc_updates, git_branch, git_commit, tester
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            args.uc_id, ts, res, uc["role"], args.account or uc["test_account"], args.duration,
+            args.notes or "", json.dumps(args.screenshot or []), json.dumps(args.bug_id or []),
+            json.dumps(args.doc_updated or []), branch, commit, tester,
+        ),
+    )
+    conn.execute(
+        """
+        UPDATE use_cases SET
+            last_tested = ?, last_result = ?, last_run_by = ?, last_notes = ?,
+            run_count = run_count + 1,
+            fail_count = fail_count + CASE WHEN ? = 'fail' THEN 1 ELSE 0 END
+        WHERE id = ?
+        """,
+        (ts, res, tester, args.notes or "", res, args.uc_id),
+    )
+    conn.commit()
+    export_local_status(conn)
+    conn.close()
+    print(json.dumps({"run_id": cur.lastrowid, "uc_id": args.uc_id, "tested_at": ts, "result": res}, indent=2))
+
+
+def cmd_bug_report(args: argparse.Namespace) -> None:
+    cfg = load_config()
+    payload = json.loads(Path(args.json_file).read_text(encoding="utf-8")) if args.json_file else {}
+    title = args.title or payload.get("title")
+    steps = args.step or payload.get("steps") or []
+    if isinstance(steps, str):
+        steps = [s.strip() for s in steps.splitlines() if s.strip()]
+    actual = args.actual or payload.get("actual", "")
+    expected = args.expected or payload.get("expected", "")
+    if not (title and steps and actual and expected):
+        raise RuntimeError("bug-report requires title, steps, actual, and expected.")
+    uc_id = args.uc_id or payload.get("uc_id")
+    role = args.role or payload.get("role")
+    account = args.account or payload.get("account")
+    severity = args.severity or payload.get("severity", "3 - Medium")
+    priority = int(args.priority or payload.get("priority", 2))
+    shots_raw = args.screenshot or payload.get("screenshots") or ([payload["screenshot"]] if payload.get("screenshot") else [])
+    shots = [Path(s) for s in shots_raw if s]
+
+    marker = f"uc:{uc_id}" if uc_id else None
+    tags = [t for t in [role, marker, *(payload.get("tags") or [])] if t]
+    res = report_issue(
+        cfg, title=title, steps=steps, actual=actual, expected=expected, severity=severity,
+        priority=priority, tags=tags, marker_tag=marker, role=role, account=account, uc_id=uc_id,
+        screenshots=shots, system_info_extra=args.system_info or payload.get("system_info", ""),
+        iteration_override=args.iteration, dry_run=args.dry_run,
+    )
+    if not args.dry_run:
+        conn = open_db()
+        conn.execute(
+            """
+            INSERT INTO local_bugs (
+                external_id, tracker_action, external_url, uc_id, role, title,
+                severity, priority, iteration, repro_steps, expected, actual, screenshot_path, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                str(res.get("id", "")), res["action"], res.get("url"), uc_id, role, title,
+                severity, priority, res.get("iteration", ""), json.dumps(steps, ensure_ascii=False),
+                expected, actual, str(shots[0]) if shots else None, now_iso(),
+            ),
+        )
+        conn.commit()
+        conn.close()
+    print(json.dumps(res, indent=2, ensure_ascii=False))
+
+
+def map_vuln_severity(sev_str: str) -> tuple[str, int]:
+    s = str(sev_str).lower()
+    if "crit" in s:
+        return "1 - Critical", 1
+    if "high" in s:
+        return "2 - High", 1
+    if "low" in s or "info" in s:
+        return "4 - Low", 3
+    return "3 - Medium", 2
+
+
+def cmd_vuln_report(args: argparse.Namespace) -> None:
+    cfg = load_config()
+    if args.findings_file:
+        raw = json.loads(Path(args.findings_file).read_text(encoding="utf-8"))
+        findings = raw if isinstance(raw, list) else (raw.get("findings") or raw.get("vulnerabilities") or [raw])
+    else:
+        if not args.title:
+            raise RuntimeError("Provide --findings-file or --title.")
+        findings = [{"title": args.title, "severity": args.severity, "category": args.category, "file": args.file_path or "", "line": args.lines or "", "summary": args.summary or "", "fix": args.remediation or ""}]
+
+    results = []
+    conn = open_db()
+    for f in findings:
+        check_obj = f.get("check") or f.get("secondCheck") or f.get("second_check") or {}
+        check_verdict = str(check_obj.get("verdict", "") if isinstance(check_obj, dict) else "").lower()
+        status_val = str(f.get("status", f.get("verdict", check_verdict or "confirmed"))).lower()
+        if f.get("false_positive") is True or status_val in ("rejected", "false_positive", "disproven", "invalid", "refuted", "not_security", "not-security", "primitive") or check_verdict in ("refuted", "not_security", "not-security", "primitive", "false_positive"):
+            continue
+
+        title = f.get("title") or f.get("name") or "Security vulnerability"
+        sev_raw = (check_obj.get("severity") if isinstance(check_obj, dict) and check_obj.get("severity") else None) or f.get("severity") or "Medium"
+        ado_sev, ado_prio = map_vuln_severity(sev_raw)
+        cat = f.get("category") or f.get("attack_class") or f.get("cwe") or "security"
+        cwe = f.get("cwe") or ""
+        fpath = f.get("file") or f.get("file_path") or f.get("location") or ""
+        lines = str(f.get("lines") or f.get("line_range") or f.get("line") or "")
+        loc = f"{fpath}:{lines}" if (fpath and lines) else (fpath or "repository")
+        fkey = f"sec:{slugify(f'{fpath}-{cat}-{title}')[:45]}"
+
+        parts = [p for p in [
+            f"Attacker/Input: {f['attacker']}" if f.get("attacker") else "",
+            f"Missing control: {f['missing_control']}" if f.get("missing_control") else "",
+            f"Impact: {f.get('impact') or f.get('summary') or f.get('description')}" if (f.get("impact") or f.get("summary") or f.get("description")) else "",
+            f"Holds if: {f['holds_if']}" if f.get("holds_if") else "",
+        ] if p]
+        summary = " | ".join(parts) or title
+        repro = f.get("path") or f.get("reproduction") or f"Inspect {loc}"
+        remed = f.get("fix") or f.get("remediation") or "Apply input validation / authorization checks."
+        steps = [f"Locate code at {loc}", *([f"Attacker: {f['attacker']}"] if f.get("attacker") else []), *(repro if isinstance(repro, list) else [f"Path: {repro}"])]
+
+        res = report_issue(
+            cfg, title=title, steps=steps, actual=f"[{sev_raw} | {cat}] {summary}",
+            expected=f"Fix: {remed}", severity=ado_sev, priority=ado_prio,
+            tags=["security", slugify(str(cat))[:30], *([slugify(cwe)] if cwe else []), fkey],
+            marker_tag=fkey, role=None, account=None, uc_id=None, screenshots=[],
+            system_info_extra=f"Audit dir: {args.audit_dir or 'qa/security'}\nLocation: {loc}",
+            iteration_override=args.iteration, dry_run=args.dry_run,
+        )
+        if not args.dry_run:
+            conn.execute(
+                """
+                INSERT INTO local_vulnerabilities (
+                    audit_dir, finding_key, external_id, tracker_action, external_url,
+                    title, severity, category, file_path, line_range, summary, remediation, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (args.audit_dir or "", fkey, str(res.get("id", "")), res["action"], res.get("url"), title, ado_sev, str(cat), fpath, lines, summary, remed, now_iso()),
+            )
+            conn.commit()
+        results.append({"title": title, "location": loc, **res})
+    conn.close()
+    print(json.dumps({"published_count": len(results), "results": results}, indent=2, ensure_ascii=False))
+
+
+def http_ready(url: str, timeout: float = 5.0) -> bool:
+    try:
+        with urllib.request.urlopen(url, timeout=timeout) as resp:
+            return 200 <= resp.status < 400
+    except Exception:
+        return False
+
+
+def ensure_docker_daemon(timeout_sec: int = 180) -> None:
+    if subprocess.run(["docker", "info"], capture_output=True).returncode == 0:
+        return
+    launched = False
+    if sys.platform == "win32":
+        for exe in (Path(r"C:\Program Files\Docker\Docker\Docker Desktop.exe"), Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Docker" / "Docker" / "Docker Desktop.exe"):
+            if exe.exists():
+                subprocess.Popen([str(exe)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                launched = True
+                break
+    elif sys.platform == "darwin" and Path("/Applications/Docker.app").exists():
+        subprocess.Popen(["open", "-a", "Docker"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        launched = True
+    else:
+        for cmd in (["systemctl", "--user", "start", "docker-desktop"], ["sudo", "-n", "systemctl", "start", "docker"]):
+            if shutil.which(cmd[0]):
+                subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                launched = True
+    if not launched:
+        raise RuntimeError("Docker daemon is not running and could not be auto-started.")
+    deadline = time.time() + timeout_sec
+    while time.time() < deadline:
+        time.sleep(4)
+        if subprocess.run(["docker", "info"], capture_output=True).returncode == 0:
+            return
+    raise RuntimeError(f"Docker daemon did not become ready within {timeout_sec}s.")
+
+
+def cmd_stack_ensure(args: argparse.Namespace) -> None:
+    cfg = load_config()
+    app = cfg["app"]
+    t0 = time.time()
+    urls = app.get("healthcheck_urls") or [app["base_url"]]
+    if not args.reset_db and all(http_ready(u) for u in urls):
+        print(json.dumps({"status": "already_up", "urls": urls, "elapsed_sec": round(time.time() - t0, 1)}, indent=2))
+        return
+    if app.get("auto_start_docker", True):
+        ensure_docker_daemon()
+    start_cmd = app.get("reset_command") if args.reset_db and app.get("reset_command") else app.get("start_command", "")
+    if start_cmd:
+        res = subprocess.run(start_cmd, cwd=REPO_ROOT, shell=True, capture_output=True, text=True)
+        if res.returncode != 0:
+            raise RuntimeError(f"App start command failed: {res.stderr}")
+    timeout = args.timeout or int(app.get("startup_timeout_sec", 300))
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        if all(http_ready(u) for u in urls):
+            print(json.dumps({"status": "ready", "urls": urls, "elapsed_sec": round(time.time() - t0, 1)}, indent=2))
+            return
+        time.sleep(3)
+    raise RuntimeError(f"App healthchecks {urls} did not become ready within {timeout}s.")
+
+
+def cmd_role_ensure(args: argparse.Namespace) -> None:
+    cfg = load_config()
+    roles_data = load_roles()
+    default_pw = roles_data.get("default_password", "changeme")
+    rmap = {r["id"]: r for r in roles_data.get("roles", [])}
+    if args.role not in rmap:
+        raise RuntimeError(f"Role '{args.role}' not found in qa/roles.json")
+    role = rmap[args.role]
+    username = args.account or role.get("test_account", "")
+    pw = role.get("password") or default_pw
+    prov = (cfg["app"].get("login") or {}).get("provision_command", "")
+    if prov:
+        rendered = prov.format(role=args.role, username=username, password=pw)
+        res = subprocess.run(rendered, cwd=REPO_ROOT, shell=True, capture_output=True, text=True)
+        if res.returncode != 0:
+            raise RuntimeError(f"role-ensure provision_command failed: {res.stderr}")
+    print(json.dumps({"status": "ready", "role": args.role, "username": username, "password": pw}, indent=2))
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(description="Persona-QA: Role-Playing Exploratory QA & Security Audit CLI")
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    sub.add_parser("sync", help="Sync qa/usecases/*.jsonl into local SQLite FTS5 DB")
+    sub.add_parser("export-md", help="Export use cases to qa/usecases_md/*.md + local STATUS.md")
+    sub.add_parser("stats", help="Show QA coverage and local execution statistics")
+
+    pr = sub.add_parser("roles", help="List configured user personas and test accounts")
+    pr.add_argument("--role")
+    pr.add_argument("--format", choices=["table", "json"], default="table")
+
+    pu = sub.add_parser("upsert-uc", help="Upsert use case(s) from JSON/JSONL file or stdin")
+    pu.add_argument("--file")
+
+    pq = sub.add_parser("query", help="Search use cases via full-text search, filters, or SQL WHERE")
+    pq.add_argument("--search", "-s")
+    pq.add_argument("--id")
+    pq.add_argument("--role", "-r")
+    pq.add_argument("--chapter", "-c")
+    pq.add_argument("--section")
+    pq.add_argument("--type", choices=["happy_path", "edge_case", "negative", "permissions"])
+    pq.add_argument("--priority", choices=["P1", "P2", "P3", "p1", "p2", "p3"])
+    pq.add_argument("--status", choices=["untested", "tested", "passed", "failed", "stale"])
+    pq.add_argument("--stale-days", type=int, default=7)
+    pq.add_argument("--where")
+    pq.add_argument("--limit", type=int, default=100)
+    pq.add_argument("--format", choices=["table", "json", "md"], default="table")
+
+    ps = sub.add_parser("sql", help="Execute a read-only SQL query against qa/local/usecases.db")
+    ps.add_argument("query")
+    ps.add_argument("--format", choices=["table", "json"], default="table")
+
+    pp = sub.add_parser("pick", help="Pick N random eligible use cases not tested within cooldown days")
+    pp.add_argument("--count", "-n", type=int)
+    pp.add_argument("--days", "-d", type=int)
+    pp.add_argument("--id")
+    pp.add_argument("--role", "-r")
+    pp.add_argument("--chapter", "-c")
+    pp.add_argument("--section")
+    pp.add_argument("--type", choices=["happy_path", "edge_case", "negative", "permissions"])
+    pp.add_argument("--priority", choices=["P1", "P2", "P3", "p1", "p2", "p3"])
+    pp.add_argument("--search", "-s")
+    pp.add_argument("--where")
+    pp.add_argument("--seed", type=int)
+
+    prr = sub.add_parser("record-run", help="Record test outcome and update local last_tested timestamp")
+    prr.add_argument("--uc-id", required=True)
+    prr.add_argument("--result", required=True, choices=["pass", "fail", "blocked", "skipped"])
+    prr.add_argument("--notes", default="")
+    prr.add_argument("--account")
+    prr.add_argument("--duration", type=float)
+    prr.add_argument("--tested-at")
+    prr.add_argument("--screenshot", action="append")
+    prr.add_argument("--bug-id", action="append")
+    prr.add_argument("--doc-updated", action="append")
+
+    for alias in ("manual-sections", "wiki-sections"):
+        pms = sub.add_parser(alias, help="Read manual/wiki and split into smallest leaf sections")
+        pms.add_argument("--chapter")
+
+    for alias in ("manual-read", "wiki-read"):
+        pmr = sub.add_parser(alias, help="Read a manual/wiki page")
+        pmr.add_argument("--page", required=True)
+
+    for alias in ("manual-update", "wiki-update"):
+        pmu = sub.add_parser(alias, help="Append an AI-discovered undocumented feature to manual/wiki")
+        pmu.add_argument("--page", required=True)
+        pmu.add_argument("--title", required=True)
+        pmu.add_argument("--under-heading")
+        pmu.add_argument("--content")
+        pmu.add_argument("--content-file")
+        pmu.add_argument("--screenshot")
+        pmu.add_argument("--uc-id")
+
+    pbr = sub.add_parser("bug-report", help="File a deduplicated bug (or comment on duplicate) in configured tracker")
+    pbr.add_argument("--json-file")
+    pbr.add_argument("--title")
+    pbr.add_argument("--step", action="append")
+    pbr.add_argument("--actual")
+    pbr.add_argument("--expected")
+    pbr.add_argument("--uc-id")
+    pbr.add_argument("--role")
+    pbr.add_argument("--account")
+    pbr.add_argument("--severity", default="3 - Medium")
+    pbr.add_argument("--priority", type=int, default=2)
+    pbr.add_argument("--screenshot", action="append")
+    pbr.add_argument("--system-info", default="")
+    pbr.add_argument("--iteration")
+    pbr.add_argument("--dry-run", action="store_true")
+
+    pvr = sub.add_parser("vuln-report", help="Publish confirmed security vulnerabilities to tracker + local DB")
+    pvr.add_argument("--findings-file")
+    pvr.add_argument("--audit-dir")
+    pvr.add_argument("--title")
+    pvr.add_argument("--severity", default="Medium")
+    pvr.add_argument("--category", default="security")
+    pvr.add_argument("--file-path")
+    pvr.add_argument("--lines")
+    pvr.add_argument("--summary")
+    pvr.add_argument("--remediation")
+    pvr.add_argument("--iteration")
+    pvr.add_argument("--dry-run", action="store_true")
+
+    pst = sub.add_parser("stack-ensure", help="Start Docker / application stack and wait for healthchecks")
+    pst.add_argument("--reset-db", action="store_true")
+    pst.add_argument("--timeout", type=int)
+
+    pre = sub.add_parser("role-ensure", help="Verify or provision role test account")
+    pre.add_argument("--role", required=True)
+    pre.add_argument("--account")
+
+    return p
+
+
+COMMANDS = {
+    "sync": cmd_sync,
+    "export-md": cmd_export_md,
+    "stats": cmd_stats,
+    "roles": cmd_roles,
+    "upsert-uc": cmd_upsert_uc,
+    "query": cmd_query,
+    "sql": cmd_sql,
+    "pick": cmd_pick,
+    "record-run": cmd_record_run,
+    "manual-sections": cmd_manual_sections,
+    "wiki-sections": cmd_manual_sections,
+    "manual-read": cmd_manual_read,
+    "wiki-read": cmd_manual_read,
+    "manual-update": cmd_manual_update,
+    "wiki-update": cmd_manual_update,
+    "bug-report": cmd_bug_report,
+    "vuln-report": cmd_vuln_report,
+    "stack-ensure": cmd_stack_ensure,
+    "role-ensure": cmd_role_ensure,
+}
+
+
+def main() -> None:
+    parser = build_parser()
+    args = parser.parse_args()
+    COMMANDS[args.cmd](args)
+
+
+if __name__ == "__main__":
+    main()

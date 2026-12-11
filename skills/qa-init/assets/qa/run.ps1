@@ -1,0 +1,137 @@
+<#
+.SYNOPSIS
+    Persona-QA Autonomous Launcher (Windows PowerShell 5.1+).
+
+.DESCRIPTION
+    Zero-touch bootstrap + headless Claude Code runner:
+      .\qa\run.ps1 setup
+      .\qa\run.ps1 generate [-Chapter "..."] [-PerSection 6]
+      .\qa\run.ps1 test     [-Count 5] [-Days 7] [-Role operator] [-Id "UC-..."] [-Headed] [-ResetDb]
+      .\qa\run.ps1 audit    [-AuditMode full|diff|unit] [-Scope "src/api"]
+      .\qa\run.ps1 query    --search "permission" --role operator
+      .\qa\run.ps1 sql      "SELECT role, COUNT(*) FROM use_cases GROUP BY role"
+      .\qa\run.ps1 stats
+#>
+[CmdletBinding(PositionalBinding = $false)]
+param(
+    [Parameter(Position = 0)]
+    [ValidateSet("generate", "test", "audit", "query", "sql", "stats", "roles", "setup")]
+    [string]$Mode = "test",
+
+    [int]$Count = 5,
+    [int]$Days = 7,
+    [string]$Role = "",
+    [string]$Chapter = "",
+    [string]$Section = "",
+    [string]$Id = "",
+    [string]$Type = "",
+    [string]$Priority = "",
+    [string]$Search = "",
+    [int]$PerSection = 6,
+    [switch]$Headed,
+    [switch]$ResetDb,
+
+    [ValidateSet("full", "diff", "unit")]
+    [string]$AuditMode = "full",
+    [string]$Scope = "",
+    [string]$Model = "",
+
+    [Parameter(ValueFromRemainingArguments = $true)]
+    [string[]]$ExtraArgs
+)
+
+$ErrorActionPreference = "Stop"
+$RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
+Set-Location $RepoRoot
+
+if ($Mode -in @("query", "sql", "stats", "roles")) {
+    & python (Join-Path $PSScriptRoot "qa_cli.py") $Mode @ExtraArgs
+    exit $LASTEXITCODE
+}
+
+if (-not (Get-Command python -ErrorAction SilentlyContinue)) { throw "Python 3.10+ is required on PATH." }
+if (-not (Get-Command npx -ErrorAction SilentlyContinue))    { throw "Node.js (npx) is required on PATH." }
+if (-not (Get-Command claude -ErrorAction SilentlyContinue)) {
+    Write-Host "[QA] Installing Claude Code CLI..." -ForegroundColor Yellow
+    & npm install -g @anthropic-ai/claude-code
+}
+
+$cfgPath = Join-Path $PSScriptRoot "qa.config.json"
+$cfg = if (Test-Path $cfgPath) { Get-Content $cfgPath -Raw | ConvertFrom-Json } else { $null }
+$trackerProvider = if ($cfg -and $cfg.tracker) { $cfg.tracker.provider } else { "local" }
+$manualProvider  = if ($cfg -and $cfg.manual)  { $cfg.manual.provider }  else { "local" }
+
+if ($trackerProvider -eq "github" -or $manualProvider -eq "github-wiki") {
+    if ((Get-Command gh -ErrorAction SilentlyContinue)) {
+        & gh auth status 2>$null
+        if ($LASTEXITCODE -ne 0) {
+            Write-Host "[QA] GitHub CLI login required:" -ForegroundColor Yellow
+            & gh auth login
+        }
+    }
+}
+
+if ($trackerProvider -eq "azure-devops" -or $manualProvider -eq "azure-wiki") {
+    if (-not $env:AZURE_DEVOPS_EXT_PAT -and (Get-Command az -ErrorAction SilentlyContinue)) {
+        & az account get-access-token --resource 499b84ac-1321-427f-aa17-267ca6975798 -o none 2>$null
+        if ($LASTEXITCODE -ne 0) {
+            Write-Host "[QA] Azure login required:" -ForegroundColor Yellow
+            & az login --use-device-code --allow-no-subscriptions -o none
+        }
+    }
+}
+
+$secSkill = Join-Path $RepoRoot ".claude\skills\security-audit\SKILL.md"
+if ($Mode -eq "audit" -and -not (Test-Path $secSkill)) {
+    Write-Host "[QA] Installing Cloudflare security-audit skill..." -ForegroundColor Yellow
+    & npx -y skills add https://github.com/cloudflare/security-audit-skill --skill security-audit -a claude-code -y
+}
+
+& python (Join-Path $PSScriptRoot "qa_cli.py") sync | Out-Null
+
+if ($Mode -eq "setup") {
+    Write-Host "[QA] Setup complete and verified." -ForegroundColor Green
+    & python (Join-Path $PSScriptRoot "qa_cli.py") stats
+    exit 0
+}
+
+$McpConfig = Join-Path $RepoRoot ".mcp.json"
+$Prompt = ""
+
+switch ($Mode) {
+    "generate" {
+        $argsList = @()
+        if ($Chapter) { $argsList += "--chapter `"$Chapter`"" }
+        if ($PerSection -gt 0) { $argsList += "--per-section $PerSection" }
+        $Prompt = ("/qa-generate " + ($argsList -join " ")).Trim()
+    }
+    "test" {
+        $stackArgs = @("stack-ensure")
+        if ($ResetDb) { $stackArgs += "--reset-db" }
+        & python (Join-Path $PSScriptRoot "qa_cli.py") @stackArgs
+        if ($LASTEXITCODE -ne 0) { throw "Failed to start application stack." }
+        if ($Headed) { $env:QA_HEADED = "1" }
+
+        $argsList = @("--count $Count", "--days $Days")
+        if ($Role)     { $argsList += "--role $Role" }
+        if ($Chapter)  { $argsList += "--chapter `"$Chapter`"" }
+        if ($Section)  { $argsList += "--section `"$Section`"" }
+        if ($Id)       { $argsList += "--id $Id" }
+        if ($Type)     { $argsList += "--type $Type" }
+        if ($Priority) { $argsList += "--priority $Priority" }
+        if ($Search)   { $argsList += "--search `"$Search`"" }
+        $Prompt = ("/qa-test " + ($argsList -join " ")).Trim()
+    }
+    "audit" {
+        $Prompt = "/qa-audit $AuditMode"
+        if ($Scope) { $Prompt += " $Scope" }
+    }
+}
+
+Write-Host "[QA] Launching Claude Code: $Prompt" -ForegroundColor Green
+$claudeArgs = @("-p", $Prompt, "--dangerously-skip-permissions", "--mcp-config", $McpConfig)
+if ($Model) { $claudeArgs += @("--model", $Model) }
+if ($ExtraArgs) { $claudeArgs += $ExtraArgs }
+
+& claude @claudeArgs
+exit $LASTEXITCODE

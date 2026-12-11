@@ -1,0 +1,149 @@
+# Persona-QA
+
+**Autonomous role-playing QA & source-code security audit harness for Claude Code.**
+
+Instead of brittle hard-coded E2E scripts that only test what developers remembered to assert, **Persona-QA** turns Claude Code into realistic human employees (operators, supervisors, planners, analysts, read-only wallboards, admins) who read your product manual, invent hundreds of persona-scoped use cases, click through your live web app via **Playwright MCP**, file deduplicated bugs, back-fill missing documentation when they discover undocumented UI features, and audit source code for vulnerabilities.
+
+Zero extra API keys or Python pip dependencies required — runs directly on your Claude Code subscription and Python 3.10+ standard library (`sqlite3` + FTS5).
+
+---
+
+## Architecture (Three Autonomous Workflows)
+
+```mermaid
+flowchart TD
+    M["User Manual / Docs\n(Local MD · GitHub Wiki · Azure DevOps Wiki)"] --> S1["Schema 1: /qa-generate\nSplit into atomic leaf sections\nInvent persona use cases"]
+    S1 --> J["qa/usecases/*.jsonl + qa/usecases_md/*.md\n(Git-tracked, merge-friendly)"]
+    J --> DB[("qa/local/usecases.db\n(Per-user SQLite + FTS5\nlocal last_tested cooldown)")]
+
+    DB --> S2["Schema 2: /qa-test\nPick N random stale use cases\nLog in as role & drive Playwright MCP"]
+    S2 -->|Defect / 500 / UX / Auth leak| BT["Deduplicated Bug Report\n(GitHub Issues · Azure Boards · Local MD)"]
+    S2 -->|Undocumented live UI feature| M
+    S2 -->|Record timestamp & result| DB
+
+    CODE["Application Source Code"] --> S3["Schema 3: /qa-audit\nCloudflare security-audit\nMulti-pass + false-positive verifier"]
+    S3 -->|Confirmed vulnerabilities| BT
+    S3 -->|SARIF + Reports| SEC["qa/security/<timestamp>/"]
+```
+
+---
+
+## Installation
+
+### Option A — Via `npx skills` (Claude Code / compatible coding agents)
+
+```bash
+npx skills add https://github.com/KwadratowyMelon/persona-qa
+```
+
+Then open Claude Code inside any web app repository and run:
+
+```text
+/qa-init
+```
+
+`/qa-init` copies the zero-dependency `qa/` harness and `.mcp.json` into your repo, inspects your `docker-compose.yml` / `package.json` / auth roles / docs / git remote, and auto-generates `qa/qa.config.json` and `qa/roles.json`.
+
+### Option B — Clone & one-line installer
+
+```bash
+git clone https://github.com/KwadratowyMelon/persona-qa.git
+# macOS / Linux / Git Bash:
+./persona-qa/install.sh /path/to/your-app
+# Windows PowerShell:
+.\persona-qa\install.ps1 -Target C:\path\to\your-app
+```
+
+---
+
+## Usage
+
+Run either **interactively** inside `claude` via slash commands, or **headlessly** with zero permission prompts via the cross-platform launchers (`.\qa\run.ps1` on Windows, `./qa/run.sh` on macOS/Linux):
+
+### 1. Schema 1 — Generate Persona Use Cases from Your Manual (`/qa-generate`)
+
+Reads your manual (`docs/manual/*.md`, GitHub Wiki, or Azure DevOps Wiki), splits every chapter into its smallest leaf sections, maps roles from `qa/roles.json`, and generates `happy_path`, `edge_case`, `negative`, and `permissions` scenarios:
+
+```bash
+# macOS / Linux
+./qa/run.sh generate
+./qa/run.sh generate --chapter "Scheduling" --per-section 6
+
+# Windows PowerShell
+.\qa\run.ps1 generate
+.\qa\run.ps1 generate -Chapter "Scheduling" -PerSection 6
+```
+
+### 2. Schema 2 — Autonomous Role-Playing Browser Testing (`/qa-test`)
+
+Starts your app/Docker stack if stopped, picks `N` (default `5`) use cases in **random order** while skipping any tested in the last `7` days (stored per-teammate in gitignored `qa/local/usecases.db` so parallel testers never get binary git conflicts), logs in as that persona's account, and clicks through the live browser:
+
+```bash
+# Headless (default)
+./qa/run.sh test
+.\qa\run.ps1 test -Count 8 -Role operator
+
+# Watch live in a visible browser window
+./qa/run.sh test --headed --chapter "Orders"
+.\qa\run.ps1 test -Headed -Id UC-AUTH-001 -Days 0
+```
+
+During every run, Schema 2 automatically:
+1. **Deduplicates & files bugs**: searches open issues/work-items by `uc:<ID>` tag and title similarity — comments with fresh reproduction evidence if already open, or opens a new bug with steps, actual vs. expected, and screenshots.
+2. **Back-fills missing manual sections**: when it discovers a live UI feature not mentioned in the manual, it appends an `Added by QA-AI` block (with screenshot) directly to the matching manual/wiki page.
+3. **Updates `last_tested`**: writes run history to `qa/local/usecases.db` and refreshes `qa/local/STATUS.md`.
+
+### 3. Schema 3 — Source-Code Security Audit (`/qa-audit`)
+
+Wraps [Cloudflare's `security-audit` skill](https://github.com/cloudflare/security-audit-skill) (unit review, adversarial second-check false-positive filter, cross-unit pass, SARIF export) and publishes confirmed vulnerabilities to your tracker:
+
+```bash
+./qa/run.sh audit
+./qa/run.sh audit diff
+./qa/run.sh audit unit src/api
+
+# Windows PowerShell
+.\qa\run.ps1 audit
+.\qa\run.ps1 audit -AuditMode unit -Scope "src/api"
+```
+
+---
+
+## Searching Hundreds of Use Cases (FTS5 + SQL)
+
+Shared definitions live in git (`qa/usecases/*.jsonl` + readable `qa/usecases_md/*.md`), indexed locally in SQLite **FTS5**:
+
+```bash
+# Full-text + structured filters
+./qa/run.sh query --search "confirmation modal" --type negative
+./qa/run.sh query --role operator --priority P1
+./qa/run.sh query --status stale --stale-days 7
+
+# Arbitrary read-only SQL queries
+./qa/run.sh sql "SELECT role, COUNT(*) AS total, SUM(last_tested IS NOT NULL) AS tested FROM use_cases GROUP BY role ORDER BY total DESC"
+
+# Coverage summary
+./qa/run.sh stats
+./qa/run.sh roles
+```
+
+---
+
+## Configuration (`qa/qa.config.json`)
+
+Pluggable providers for **any** stack:
+
+| Setting | Supported Values | Description |
+| --- | --- | --- |
+| `manual.provider` | `"local"` · `"github-wiki"` · `"azure-wiki"` | Where Schema 1 reads docs and Schema 2 appends `Added by QA-AI` notes |
+| `tracker.provider` | `"github"` · `"azure-devops"` · `"local"` | Where Schema 2 & Schema 3 deduplicate and publish bugs/vulnerabilities |
+| `app.base_url` | e.g. `"http://localhost:3000"` | Target web application URL |
+| `app.start_command` | e.g. `"docker compose up -d"` | Executed automatically by `stack-ensure` when healthchecks are down |
+| `app.test_id_attribute` | `"data-testid"` · `"data-test"` · `"data-cy"` | Forwarded automatically to `@playwright/mcp` |
+| `testing.cooldown_days` | Default `7` | Days before a recently tested use case re-enters the random pool |
+
+---
+
+## License
+
+[MIT](./LICENSE)
