@@ -189,6 +189,15 @@ def test_pick_creates_evidence_dir_and_blocked_runs_skip_cooldown() -> None:
     assert pick()["picked_count"] == 0
 
 
+def test_local_bug_steps_are_numbered_once() -> None:
+    root = use_tmp_repo()
+    res = q.report_issue(q.load_config(), title="T", steps=["1. a", "2) b"], actual="x", expected="y", severity="3", priority=2,
+                         tags=[], marker_tag=None, role=None, account=None, uc_id=None, screenshots=[], system_info_extra="",
+                         iteration_override=None, dry_run=False)
+    md = (root / "qa/bugs" / f"{res['id']}.md").read_text(encoding="utf-8")
+    assert "1. a\n2. b" in md, md
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):
