@@ -29,7 +29,7 @@ Read `qa/qa.config.json` and `qa/project-context.md` for login selectors, seed d
 python qa/qa_cli.py pick --count 5 --days 7
 ```
 (Forward any filters from `$ARGUMENTS`.)
-The output has `run_ts` and `evidence_dir`. Create the folder with the literal path, e.g. `mkdir -p qa/local/runs/20261211-130501`, and use that `<run_ts>` below.
+The output has `run_ts` and `evidence_dir`; `pick` has already created that folder. Use that `<run_ts>` below.
 
 ### 3. Execute each picked use case in Playwright MCP
 For each picked use case:

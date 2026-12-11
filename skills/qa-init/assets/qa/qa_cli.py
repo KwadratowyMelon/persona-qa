@@ -1270,7 +1270,8 @@ def cmd_pick(args: argparse.Namespace) -> None:
     where_sql, params = build_uc_filter(args)
     if not args.id and days > 0:
         cutoff = (dt.datetime.now(dt.timezone.utc).astimezone() - dt.timedelta(days=days)).isoformat(timespec="seconds")
-        cond = "(uc.last_tested IS NULL OR uc.last_tested < ?)"
+        # A blocked run never exercised the use case (stack down, no browser...), so it doesn't start the cooldown.
+        cond = "(uc.last_tested IS NULL OR uc.last_tested < ? OR uc.last_result = 'blocked')"
         where_sql = f"{where_sql} AND {cond}" if where_sql else f"WHERE {cond}"
         params.append(cutoff)
 
@@ -1293,6 +1294,7 @@ def cmd_pick(args: argparse.Namespace) -> None:
             "forbidden": ri.get("forbidden", []),
         }
     run_ts = dt.datetime.now().strftime("%Y%m%d-%H%M%S")
+    (LOCAL_DIR / "runs" / run_ts).mkdir(parents=True, exist_ok=True)  # so the agent never needs a shell mkdir
     print(json.dumps({"base_url": cfg["app"]["base_url"], "run_ts": run_ts, "evidence_dir": f"qa/local/runs/{run_ts}", "eligible_pool_size": len(candidates), "cooldown_days": days, "picked_count": len(picked), "use_cases": picked}, indent=2, ensure_ascii=False))
 
 

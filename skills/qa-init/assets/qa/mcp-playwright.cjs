@@ -27,9 +27,17 @@ function commandExists(cmd) {
   return spawnSync(probe, [cmd], { stdio: "ignore" }).status === 0;
 }
 
+// Returns "" when no system Chrome/Edge exists; the caller then uses Playwright's own Chromium.
 function detectBrowser() {
   if (process.env.QA_BROWSER) return process.env.QA_BROWSER;
-  if (isWin) return "msedge";
+  if (isWin) {
+    // Edge is not on every Windows machine, and Chrome may sit under Program Files (x86).
+    const roots = [process.env.LOCALAPPDATA, process.env.ProgramFiles, process.env["ProgramFiles(x86)"]].filter(Boolean);
+    const has = (rel) => roots.some((r) => fs.existsSync(path.join(r, rel)));
+    if (has("Google\\Chrome\\Application\\chrome.exe")) return "chrome";
+    if (has("Microsoft\\Edge\\Application\\msedge.exe")) return "msedge";
+    return "";
+  }
   if (isMac) {
     if (fs.existsSync("/Applications/Google Chrome.app")) return "chrome";
     if (fs.existsSync("/Applications/Microsoft Edge.app")) return "msedge";
@@ -43,18 +51,23 @@ function detectBrowser() {
 const appCfg = loadAppConfig();
 const headed = process.env.QA_HEADED === "1" || process.argv.includes("--headed");
 const passthrough = process.argv.slice(2).filter((a) => a !== "--headed");
-const browser = detectBrowser();
+const browser = detectBrowser() || "chromium";
 const testIdAttr = appCfg.test_id_attribute || "data-testid";
 const viewport = appCfg.viewport || "1600x1000";
 
 // Pinned: @latest would run whatever was published most recently on every start.
-const mcpArgs = ["-y", `@playwright/mcp@${process.env.QA_PLAYWRIGHT_MCP_VERSION || "0.0.87"}`];
+const mcpPkg = `@playwright/mcp@${process.env.QA_PLAYWRIGHT_MCP_VERSION || "0.0.87"}`;
+const mcpArgs = ["-y", mcpPkg];
+
+function npx(args, opts) {
+  return isWin ? spawn("cmd.exe", ["/d", "/s", "/c", "npx", ...args], opts) : spawn("npx", args, opts);
+}
 if (passthrough.length > 0) {
   mcpArgs.push(...passthrough);
 } else {
   if (!headed) mcpArgs.push("--headless");
   mcpArgs.push("--isolated");
-  if (browser) mcpArgs.push("--browser", browser);
+  mcpArgs.push("--browser", browser);
   mcpArgs.push(
     "--caps", "vision,pdf",
     "--test-id-attribute", testIdAttr,
@@ -65,17 +78,23 @@ if (passthrough.length > 0) {
   );
 }
 
-const child = isWin
-  ? spawn("cmd.exe", ["/d", "/s", "/c", "npx", ...mcpArgs], { stdio: "inherit" })
-  : spawn("npx", mcpArgs, { stdio: "inherit" });
-
-for (const sig of ["SIGINT", "SIGTERM"]) {
-  process.on(sig, () => {
-    if (!child.killed) child.kill(sig);
+function start() {
+  const child = npx(mcpArgs, { stdio: "inherit" });
+  for (const sig of ["SIGINT", "SIGTERM"]) {
+    process.on(sig, () => {
+      if (!child.killed) child.kill(sig);
+    });
+  }
+  child.on("exit", (code, signal) => {
+    if (signal) process.kill(process.pid, signal);
+    process.exit(code ?? 0);
   });
 }
 
-child.on("exit", (code, signal) => {
-  if (signal) process.kill(process.pid, signal);
-  process.exit(code ?? 0);
-});
+if (browser === "chromium" && passthrough.length === 0) {
+  // No system Chrome/Edge: make sure the Chromium matching the pinned MCP's Playwright is installed
+  // (a no-op when it already is). Its output goes to stderr: stdout is the MCP protocol channel.
+  npx(["-y", "-p", mcpPkg, "playwright", "install", "chromium"], { stdio: ["ignore", 2, 2] }).on("exit", start);
+} else {
+  start();
+}

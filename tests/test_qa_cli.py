@@ -160,6 +160,35 @@ def test_http_ready_sees_a_vite_dev_server() -> None:
         srv.shutdown()
 
 
+def test_pick_creates_evidence_dir_and_blocked_runs_skip_cooldown() -> None:
+    import contextlib
+    import io
+    use_tmp_repo()
+    q.USECASES_DIR.mkdir()
+    uc = {"id": "UC-1", "chapter": "C", "section_title": "S", "role": "r", "title": "T", "steps": ["a"], "expected_result": "e"}
+    (q.USECASES_DIR / "c.jsonl").write_text(json.dumps(uc) + "\n")
+    args = SimpleNamespace(count=1, days=7, id=None, role=None, chapter=None, section=None, type=None, priority=None,
+                           search=None, where=None, seed=1, status=None)
+
+    def pick() -> dict:
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            q.cmd_pick(args)
+        return json.loads(buf.getvalue())
+
+    def record(result: str) -> None:
+        with contextlib.redirect_stdout(io.StringIO()):
+            q.cmd_record_run(SimpleNamespace(uc_id="UC-1", result=result, tested_at=None, account=None, duration=None,
+                                             notes="", screenshot=None, bug_id=None, doc_updated=None))
+
+    out = pick()
+    assert (q.REPO_ROOT / out["evidence_dir"]).is_dir()
+    record("blocked")
+    assert pick()["picked_count"] == 1, "a blocked run must not start the cooldown"
+    record("pass")
+    assert pick()["picked_count"] == 0
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):
