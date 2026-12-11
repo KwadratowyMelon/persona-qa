@@ -881,6 +881,16 @@ def detect_ado_sprint(cfg: dict[str, Any], override: str | None = None) -> str:
     return f"{proj}\\{iter_prefix}{best_lbl}"
 
 
+def dup_score(title: str, other_title: str, other_tags: set[str], marker_tag: str | None) -> float:
+    """How likely an open QA-AI issue is the same bug (>= 0.62 means comment on it instead of filing a new one)."""
+    sim = title_similarity(title, other_title)
+    if marker_tag and marker_tag.lower() in other_tags:
+        # Same use case (uc:) or same finding (sec:). The agent rewords its titles on every run, so the tag
+        # decides; a second, different bug in the same use case becomes a comment rather than a duplicate.
+        return 0.9 + sim / 10
+    return sim
+
+
 def report_issue(
     cfg: dict[str, Any],
     *,
@@ -921,9 +931,7 @@ def report_issue(
         best_dup = None
         for iss in open_issues:
             ilabels = {lb.get("name", "").lower() for lb in iss.get("labels", [])}
-            sim = title_similarity(title, iss.get("title", ""))
-            exact = bool(marker_tag and marker_tag.lower() in ilabels)
-            score = 0.99 if (exact and marker_tag and marker_tag.startswith("sec:")) else (max(sim, 0.9) if (exact and sim >= 0.4) else sim)
+            score = dup_score(title, iss.get("title", ""), ilabels, marker_tag)
             if score >= 0.62 and (not best_dup or score > best_dup["score"]):
                 best_dup = {"id": str(iss["number"]), "title": iss["title"], "url": iss["url"], "score": round(score, 3)}
 
@@ -980,9 +988,7 @@ def report_issue(
             for it in batch.get("value") or []:
                 f = it.get("fields") or {}
                 btags = {t.strip().lower() for t in (f.get("System.Tags") or "").split(";") if t.strip()}
-                sim = title_similarity(title, f.get("System.Title", ""))
-                exact = bool(marker_tag and marker_tag.lower() in btags)
-                score = 0.99 if (exact and marker_tag and marker_tag.startswith("sec:")) else (max(sim, 0.9) if (exact and sim >= 0.4) else sim)
+                score = dup_score(title, f.get("System.Title", ""), btags, marker_tag)
                 if score >= 0.62 and (not best_dup or score > best_dup["score"]):
                     best_dup = {"id": str(it["id"]), "title": f.get("System.Title", ""), "score": round(score, 3)}
 
@@ -1038,7 +1044,9 @@ def report_issue(
     for bf in existing_files:
         txt = bf.read_text(encoding="utf-8")
         first_line = txt.splitlines()[0].lstrip("# ").strip() if txt.splitlines() else ""
-        if title_similarity(title, first_line) >= 0.62:
+        m = re.search(r"\*\*Tags\*\*: ([^\n]*)", txt)
+        ftags = {t.strip().lower() for t in (m.group(1) if m else "").split(",") if t.strip()}
+        if dup_score(title, first_line, ftags, marker_tag) >= 0.62:
             if dry_run:
                 return {"action": "would_comment", "provider": "local", "id": bf.stem, "url": str(bf)}
             bf.write_text(txt.rstrip() + f"\n\n---\n**Re-confirmed ({now_iso()} @ `{commit}`):** {actual}\n", encoding="utf-8", newline="\n")
