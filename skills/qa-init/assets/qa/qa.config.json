@@ -12,7 +12,6 @@
     "test_id_attribute": "data-testid",
     "viewport": "1600x1000",
     "login": {
-      "verify_url": "",
       "provision_command": ""
     },
     "ignored_console_patterns": []

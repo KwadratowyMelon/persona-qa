@@ -45,7 +45,12 @@ $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 Set-Location $RepoRoot
 
 if ($Mode -in @("query", "sql", "stats", "roles")) {
-    & python (Join-Path $PSScriptRoot "qa_cli.py") $Mode @ExtraArgs
+    # PowerShell binds --role/--search/... to this script's own params; hand them back to the CLI.
+    $fwd = @()
+    foreach ($n in @("Role", "Chapter", "Section", "Id", "Type", "Priority", "Search")) {
+        if ($PSBoundParameters.ContainsKey($n)) { $fwd += @("--$($n.ToLower())", $PSBoundParameters[$n]) }
+    }
+    & python (Join-Path $PSScriptRoot "qa_cli.py") $Mode @fwd @ExtraArgs
     exit $LASTEXITCODE
 }
 
@@ -61,6 +66,9 @@ $cfg = if (Test-Path $cfgPath) { Get-Content $cfgPath -Raw | ConvertFrom-Json } 
 $trackerProvider = if ($cfg -and $cfg.tracker) { $cfg.tracker.provider } else { "local" }
 $manualProvider  = if ($cfg -and $cfg.manual)  { $cfg.manual.provider }  else { "local" }
 
+# Windows PowerShell 5.1 turns redirected native stderr into a terminating error under "Stop",
+# which would abort here exactly when gh/az are logged out. Check exit codes instead.
+$ErrorActionPreference = "Continue"
 if ($trackerProvider -eq "github" -or $manualProvider -eq "github-wiki") {
     if ((Get-Command gh -ErrorAction SilentlyContinue)) {
         & gh auth status 2>$null
@@ -80,6 +88,7 @@ if ($trackerProvider -eq "azure-devops" -or $manualProvider -eq "azure-wiki") {
         }
     }
 }
+$ErrorActionPreference = "Stop"
 
 $secSkill = Join-Path $RepoRoot ".claude\skills\security-audit\SKILL.md"
 if ($Mode -eq "audit" -and -not (Test-Path $secSkill)) {
@@ -129,7 +138,12 @@ switch ($Mode) {
 }
 
 Write-Host "[QA] Launching Claude Code: $Prompt" -ForegroundColor Green
-$claudeArgs = @("-p", $Prompt, "--dangerously-skip-permissions", "--mcp-config", $McpConfig)
+# No --dangerously-skip-permissions: the agent reads wiki/manual text others can edit, so it only
+# gets the tools each workflow needs; anything else is denied in -p mode.
+$allowed = @("Read", "Glob", "Grep", "Edit(qa/**)", "Write(qa/**)", "Bash(python qa/qa_cli.py:*)", "Bash(python3 qa/qa_cli.py:*)", "Bash(mkdir:*)")
+if ($Mode -eq "test")  { $allowed += "mcp__playwright" }
+if ($Mode -eq "audit") { $allowed += @("Bash(node:*)", "Bash(cp:*)", "Task", "Agent") }
+$claudeArgs = @("-p", $Prompt, "--allowedTools") + $allowed + @("--mcp-config", $McpConfig)
 if ($Model) { $claudeArgs += @("--model", $Model) }
 if ($ExtraArgs) { $claudeArgs += $ExtraArgs }
 

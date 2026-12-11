@@ -54,11 +54,15 @@ git clone https://github.com/KwadratowyMelon/persona-qa.git
 .\persona-qa\install.ps1 -Target C:\path\to\your-app
 ```
 
+Re-running the installer upgrades the harness. Any `qa/` file or same-named skill in `.claude/skills/` that differs from the bundled one is moved to `.persona-qa-backup/<timestamp>/` first, never deleted. `qa.config.json`, `roles.json` and `project-context.md` are always kept.
+
 ---
 
 ## Usage
 
-Run either **interactively** inside `claude` via slash commands, or **headlessly** with zero permission prompts via the cross-platform launchers (`.\qa\run.ps1` on Windows, `./qa/run.sh` on macOS/Linux):
+Run either **interactively** inside `claude` via slash commands, or **headlessly** via the cross-platform launchers (`.\qa\run.ps1` on Windows, `./qa/run.sh` on macOS/Linux).
+
+Headless runs do **not** use `--dangerously-skip-permissions`. The agent reads manual/wiki text that other people can edit, so a planted instruction must not be able to run arbitrary commands. Each workflow gets an `--allowedTools` list instead: `qa_cli.py`, `mkdir`, file edits under `qa/`, plus Playwright MCP for `test` and `node`/`cp`/subagents for `audit`. Any other tool call is denied.
 
 ### 1. Schema 1 — Generate Persona Use Cases from Your Manual (`/qa-generate`)
 
@@ -89,7 +93,7 @@ Starts your app/Docker stack if stopped, picks `N` (default `5`) use cases in **
 ```
 
 During every run, Schema 2 automatically:
-1. **Deduplicates & files bugs**: searches open issues/work-items by `uc:<ID>` tag and title similarity — comments with fresh reproduction evidence if already open, or opens a new bug with steps, actual vs. expected, and screenshots.
+1. **Deduplicates & files bugs**: searches open issues/work-items by `uc:<ID>` tag and title similarity — comments with fresh reproduction evidence if already open, or opens a new bug with steps, actual vs. expected, and screenshots (uploaded as attachments on Azure DevOps; listed as local file paths on GitHub and local Markdown, since `gh` cannot upload images). Only issues carrying the first `tracker.default_labels` label (default `qa-ai`) are duplicate candidates, so QA-AI never comments on human-filed bugs.
 2. **Back-fills missing manual sections**: when it discovers a live UI feature not mentioned in the manual, it appends an `Added by QA-AI` block (with screenshot) directly to the matching manual/wiki page.
 3. **Updates `last_tested`**: writes run history to `qa/local/usecases.db` and refreshes `qa/local/STATUS.md`.
 
@@ -141,6 +145,16 @@ Pluggable providers for **any** stack:
 | `app.start_command` | e.g. `"docker compose up -d"` | Executed automatically by `stack-ensure` when healthchecks are down |
 | `app.test_id_attribute` | `"data-testid"` · `"data-test"` · `"data-cy"` | Forwarded automatically to `@playwright/mcp` |
 | `testing.cooldown_days` | Default `7` | Days before a recently tested use case re-enters the random pool |
+
+---
+
+## Development
+
+```bash
+python tests/test_qa_cli.py   # stdlib-only regression checks for qa_cli.py
+```
+
+The Playwright MCP version is pinned in `qa/mcp-playwright.cjs`. Set `QA_PLAYWRIGHT_MCP_VERSION` to try another one.
 
 ---
 
