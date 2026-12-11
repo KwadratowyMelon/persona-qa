@@ -198,6 +198,18 @@ def test_local_bug_steps_are_numbered_once() -> None:
     assert "1. a\n2. b" in md, md
 
 
+def test_reworded_bug_in_same_use_case_is_a_duplicate() -> None:
+    root = use_tmp_repo()
+    kw = dict(steps=["s"], actual="a", expected="e", severity="3", priority=2, tags=["uc:UC-PROD-008"], role=None, account=None,
+              uc_id="UC-PROD-008", screenshots=[], system_info_extra="", iteration_override=None, dry_run=False)
+    cfg = q.load_config()
+    first = q.report_issue(cfg, title="Bookmark feature entirely non-functional on Products table", marker_tag="uc:UC-PROD-008", **kw)
+    again = q.report_issue(cfg, title="All Bookmarks unclickable due to version mismatch", marker_tag="uc:UC-PROD-008", **kw)
+    assert again["action"] == "commented" and again["id"] == first["id"], again
+    other = q.report_issue(cfg, title="Tank gauge shows wrong unit", marker_tag="uc:UC-TANK-001", **{**kw, "tags": ["uc:UC-TANK-001"]})
+    assert other["action"] == "created", other
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):
