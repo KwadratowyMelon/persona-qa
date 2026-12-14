@@ -944,10 +944,11 @@ def dup_score(title: str, other_title: str, other_tags: set[str], marker_tag: st
 
 
 def find_duplicate(title: str, issues: list[dict[str, Any]], marker_tag: str | None, same_as: str | None) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
-    """The open issue to comment on, and the ones to ask the caller about: same use case, but another title.
+    """The open issue to comment on, and the ones to ask the caller about: same use case, or a title with a few words in common.
 
-    The agent words one bug differently on every run, and one use case can have several bugs. Title similarity cannot
-    tell these two apart (real runs: 0.15 and 0.25 for the same bug, 0.07 for another), but whoever saw the bug can.
+    The agent words one bug differently every time, one use case can have several bugs, and one bug can show up in several
+    use cases. Title similarity cannot tell these apart (benchmark runs: from 0.11 for the same bug, up to 0.27 for
+    different ones), but whoever saw the bug can.
     """
     if same_as and same_as.lower() == "new":
         return None, []
@@ -956,10 +957,14 @@ def find_duplicate(title: str, issues: list[dict[str, Any]], marker_tag: str | N
         if not hit:
             raise RuntimeError(f'same_as "{same_as}" is not an open bug filed by Persona-QA. Use the id of one, or "new".')
         return hit, []
-    best = max(issues, key=lambda i: dup_score(title, i["title"], i["tags"], marker_tag), default=None)
-    if best and dup_score(title, best["title"], best["tags"], marker_tag) >= 0.62:
+    # (same use case, similarity), most likely duplicates first
+    scored = [((bool(marker_tag) and marker_tag.lower() in i["tags"], dup_score(title, i["title"], i["tags"], marker_tag)), i) for i in issues]
+    (_, score), best = max(scored, key=lambda s: s[0][1], default=((False, 0.0), None))
+    if score >= 0.62:
         return best, []
-    return None, [i for i in issues if marker_tag and marker_tag.lower() in i["tags"]]
+    if marker_tag and marker_tag.startswith("sec:"):
+        return None, []  # the tag already says which finding it is, and vuln-report has nobody to ask
+    return None, [i for s, i in sorted(scored, key=lambda s: s[0], reverse=True) if s[0] or s[1] >= 0.08][:10]
 
 
 def open_qa_issues(cfg: dict[str, Any], qa_label: str) -> list[dict[str, Any]]:
@@ -1032,8 +1037,8 @@ def report_issue(
     best_dup, ask = find_duplicate(title, open_qa_issues(cfg, (cfg["tracker"].get("default_labels") or [""])[0].strip()), marker_tag, same_as)
     if ask:
         return {
-            "action": "undecided", "provider": provider, "title": title, "open_bugs_of_this_use_case": [{k: i[k] for k in ("id", "title", "url")} for i in ask],
-            "next": 'Nothing was filed yet. Is this the same defect as one of these bugs? Then set "same_as" to its id in the JSON file, '
+            "action": "undecided", "provider": provider, "title": title, "similar_open_bugs": [{k: i[k] for k in ("id", "title", "url")} for i in ask],
+            "next": 'Nothing was filed yet. Would one fix close this and one of these bugs? Then set "same_as" to its id in the JSON file, '
                     'otherwise set "same_as" to "new". Then run bug-report again.',
         }
 
@@ -1796,7 +1801,7 @@ def build_parser() -> argparse.ArgumentParser:
     pbr.add_argument("--screenshot", action="append")
     pbr.add_argument("--system-info", default="")
     pbr.add_argument("--iteration")
-    pbr.add_argument("--same-as", help='id of the open bug this one repeats, or "new"; needed when the use case already has an open bug with another title')
+    pbr.add_argument("--same-as", help='id of the open bug this one repeats, or "new"; needed when a similar bug, or another bug of the use case, is already open')
     pbr.add_argument("--dry-run", action="store_true")
 
     sub.add_parser("audit-init", help="Create qa/security/<timestamp>/ with a pinned copy of the security-audit skill")

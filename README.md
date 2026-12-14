@@ -15,10 +15,10 @@ Measured on a demo app with 8 planted bugs, with Claude Sonnet 5.5:
 | Use cases | Runs | Bugs found | False alarms | Cost per run |
 |---|---|---|---|---|
 | 5 everyday tasks | 1 | 6 of 8 | 0 | $0.85 |
-| 5 everyday tasks + 5 with wrong input | 2 | **8 of 8, both times** | 0 | about $1 |
+| 5 everyday tasks + 5 with wrong input | 3 | **8 of 8, every time** | 0 | $0.89–1.48 |
 | the same 10, on the app without bugs | 1 | none to find | 0 | $0.72 |
 
-The agent saw neither the source code nor the list of bugs. This is one small app and four runs: see [how it was measured, and the limits](benchmark/README.md).
+The agent saw neither the source code nor the list of bugs. This is one small app and five runs: see [how it was measured, and the limits](benchmark/README.md).
 
 ## What it does
 
@@ -125,7 +125,7 @@ Starts your app/Docker stack if stopped, picks `N` (default `5`) use cases in **
 ```
 
 During every run, Schema 2 automatically:
-1. **Deduplicates & files bugs**: searches open issues/work-items by title similarity and `uc:<ID>` tag — comments with fresh reproduction evidence if already open, or opens a new bug with steps, actual vs. expected, and screenshots (uploaded as attachments on Azure DevOps; listed as local file paths on GitHub and local Markdown, since `gh` cannot upload images). Only issues carrying the first `tracker.default_labels` label (default `qa-ai`) are duplicate candidates, so QA-AI never comments on human-filed bugs. If the use case already has an open bug with another title, nothing is filed until the agent has decided whether it is the same defect.
+1. **Deduplicates & files bugs**: searches open issues/work-items by title similarity and `uc:<ID>` tag — comments with fresh reproduction evidence if already open, or opens a new bug with steps, actual vs. expected, and screenshots (uploaded as attachments on Azure DevOps; listed as local file paths on GitHub and local Markdown, since `gh` cannot upload images). Only issues carrying the first `tracker.default_labels` label (default `qa-ai`) are duplicate candidates, so QA-AI never comments on human-filed bugs. If a similar bug is already open, or another bug of the same use case, nothing is filed until the agent has decided whether it is the same defect.
 2. **Back-fills missing manual sections**: when it discovers a live UI feature not mentioned in the manual, it appends an `Added by QA-AI` block (with screenshot) directly to the matching manual/wiki page.
 3. **Updates `last_tested`**: writes run history to `qa/local/usecases.db` and refreshes `qa/local/STATUS.md`.
 
