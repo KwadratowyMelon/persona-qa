@@ -73,7 +73,7 @@ def read_order_form(f: dict[str, str]) -> tuple[dict, str]:
         v = dict(customer=f.get("customer", "").strip(), product=f.get("product", "").strip(), price=float(f.get("price", "")),
                  quantity=int(f.get("quantity", "")), discount=int(f.get("discount") or 0))
     except ValueError:
-        return {}, "Price, quantity and discount must be numbers."
+        return {}, "Unit price must be a number, quantity and discount whole numbers."
     if not v["customer"] or not v["product"]:
         return v, "Enter a customer and a product."
     if not 0.01 <= v["price"] <= 100000:
@@ -264,7 +264,7 @@ class App(BaseHTTPRequestHandler):
         w.writerow(COLUMNS.values())
         for o in find_orders({} if "export" in BUGS else self.q):
             w.writerow([o["id"], o["customer"], o["date"], o["status"], f'{o["total"]:.2f}'])
-        self.send(out.getvalue(), ctype="text/csv; charset=utf-8", Content_Disposition='attachment; filename="orders.csv"')
+        self.send(out.getvalue().encode("utf-8-sig"), ctype="text/csv; charset=utf-8", Content_Disposition='attachment; filename="orders.csv"')
 
 
 def parse_bugs(text: str) -> set[str]:

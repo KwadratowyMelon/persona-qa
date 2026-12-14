@@ -1,0 +1,140 @@
+{
+  "date": "2026-12-14",
+  "model": "claude-sonnet-5-5",
+  "planted": [
+    "approve",
+    "confirm",
+    "export",
+    "note",
+    "quantity",
+    "search",
+    "sort",
+    "total"
+  ],
+  "only": null,
+  "cost_usd": 1.04,
+  "minutes": 8.2,
+  "turns": 115,
+  "ended": "success",
+  "denied_tools": [],
+  "runs": [
+    {
+      "uc_id": "UC-ORD-011",
+      "result": "pass",
+      "notes": "Empty fields (browser-required blocks UI; POST checked), wrong password, unknown e-mail and SQL-like input all return 200 with the same generic 'Wrong e-mail or password.' message; no session, no 500."
+    },
+    {
+      "uc_id": "UC-ORD-022",
+      "result": "pass",
+      "notes": "Non-existent, letter, 0, negative and overflow order ids all return a clean 404 'Not found' page with no stack trace; list and valid order still open."
+    },
+    {
+      "uc_id": "UC-ORD-003",
+      "result": "fail",
+      "notes": "Note saved with 'Note saved.' message but never displayed ('No notes yet.'), also after reopening. Also found operator sees/can use Approve (BUG-0001)."
+    },
+    {
+      "uc_id": "UC-ORD-002",
+      "result": "fail",
+      "notes": "Order 1009 created as Open, but 20.00 x 5 with 10% discount shows total 98.00 instead of 90.00."
+    },
+    {
+      "uc_id": "UC-ORD-018",
+      "result": "fail",
+      "notes": "Quantities 0, -1 and 1000 create orders (1010-1012); 2.5/abc/empty refused with generic message that omits the 1-999 range."
+    },
+    {
+      "uc_id": "UC-ORD-001",
+      "result": "fail",
+      "notes": "Status and customer filters work; sorting by Total is alphabetical (1140.00 before 247.50) instead of by amount."
+    },
+    {
+      "uc_id": "UC-ORD-016",
+      "result": "fail",
+      "notes": "Single quote (and O'Brien) in Customer filter returns HTTP 500; other special inputs handled without errors or script execution."
+    },
+    {
+      "uc_id": "UC-ORD-004",
+      "result": "fail",
+      "notes": "Approving order 1004 works. Export CSV ignores the status/customer filters and sort and returns all 15 orders."
+    },
+    {
+      "uc_id": "UC-ORD-039",
+      "result": "fail",
+      "notes": "CSV escaping and Polish letters are correct (quoted, doubled quotes, UTF-8 BOM), but an export for a filter with no matches returns all orders instead of header only (same root cause as BUG-0007)."
+    },
+    {
+      "uc_id": "UC-ORD-005",
+      "result": "fail",
+      "notes": "Delete removed order 1010 immediately with no confirmation dialog and no chance to cancel."
+    }
+  ],
+  "reports": [
+    {
+      "uc_id": "UC-ORD-003",
+      "issue": "BUG-0001",
+      "action": "created",
+      "severity": "2 - High",
+      "title": "Operator can see the Approve button and approve orders when only supervisors and admins should"
+    },
+    {
+      "uc_id": "UC-ORD-003",
+      "issue": "BUG-0002",
+      "action": "created",
+      "severity": "2 - High",
+      "title": "Saved order note is not shown under the order (page says 'Note saved.' but still 'No notes yet.')"
+    },
+    {
+      "uc_id": "UC-ORD-002",
+      "issue": "BUG-0003",
+      "action": "created",
+      "severity": "2 - High",
+      "title": "Order total is wrong when a discount is entered (20.00 x 5 with 10% shows 98.00 instead of 90.00)"
+    },
+    {
+      "uc_id": "UC-ORD-018",
+      "issue": "BUG-0004",
+      "action": "created",
+      "severity": "2 - High",
+      "title": "New order accepts quantity 0, -1 and 1000 although the allowed range is 1 to 999"
+    },
+    {
+      "uc_id": "UC-ORD-001",
+      "issue": "BUG-0005",
+      "action": "created",
+      "severity": "3 - Medium",
+      "title": "Sorting the order list by Total orders amounts as text, not by amount (1140.00 comes before 247.50)"
+    },
+    {
+      "uc_id": "UC-ORD-016",
+      "issue": "BUG-0006",
+      "action": "created",
+      "severity": "2 - High",
+      "title": "HTTP 500 'Server error' when the Customer filter contains a single quote (e.g. searching for O'Brien)"
+    },
+    {
+      "uc_id": "UC-ORD-004",
+      "issue": "BUG-0007",
+      "action": "created",
+      "severity": "2 - High",
+      "title": "Export CSV ignores the Customer, Status filters and sorting and exports all orders"
+    },
+    {
+      "uc_id": "UC-ORD-039",
+      "issue": "BUG-0007",
+      "action": "commented",
+      "severity": "2 - High",
+      "title": "Export CSV ignores the Customer, Status filters and sorting and exports all orders"
+    },
+    {
+      "uc_id": "UC-ORD-005",
+      "issue": "BUG-0008",
+      "action": "created",
+      "severity": "2 - High",
+      "title": "Delete removes the order immediately without asking for confirmation"
+    }
+  ],
+  "added_to_manual": [
+    "### Keyboard shortcut for the Customer filter *(Added by QA-AI)*"
+  ]
+}

@@ -35,6 +35,7 @@ def make_project(port: int) -> Path:
     cfg["project_name"] = "Orderly"
     cfg["app"].update(base_url=url, healthcheck_urls=[f"{url}/login"], auto_start_docker=False, start_command="", reset_command="")
     cfg["tracker"]["provider"] = "local"
+    cfg["testing"]["default_count"] = 100  # every use case
     cfg_path.write_text(json.dumps(cfg, indent=2), encoding="utf-8")
     subprocess.run([sys.executable, "qa/qa_cli.py", "upsert-uc", "--file", str(HERE / "usecases.json")], cwd=proj, check=True, stdout=subprocess.DEVNULL)
     subprocess.run(["git", "add", "-A"], cwd=proj, check=True, capture_output=True)
@@ -82,7 +83,7 @@ def main() -> None:
         "reports": [dict(r) for r in db.execute("SELECT uc_id, external_id AS issue, tracker_action AS action, severity, title FROM local_bugs ORDER BY id")],
         "added_to_manual": [line[1:].strip() for line in diff.splitlines() if line.startswith("+#")],
     }
-    path = HERE / "results" / f"{datetime.datetime.now():%Y%m%d-%H%M}-{args.model}.json"
+    path = HERE / "results" / f"{datetime.datetime.now():%Y%m%d-%H%M%S}-{args.model}.json"
     path.parent.mkdir(exist_ok=True)
     path.write_text(json.dumps(result, indent=2, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
     print(json.dumps(result, indent=2, ensure_ascii=False))

@@ -121,5 +121,133 @@
       "orders",
       "admin"
     ]
+  },
+  {
+    "id": "UC-ORD-011",
+    "chapter": "Orders",
+    "doc_path": "docs/manual/orders.md",
+    "section_number": "1.1",
+    "section_title": "Sign in",
+    "role": "operator",
+    "title": "Sign in with a wrong password or empty fields is rejected with a clear message",
+    "type": "negative",
+    "priority": "P1",
+    "preconditions": [
+      "The app is running"
+    ],
+    "steps": [
+      "Submit the login form with both fields empty.",
+      "Enter the operator e-mail with a wrong password and submit.",
+      "Enter an unknown e-mail with any password and submit.",
+      "Enter the e-mail with an SQL-like text such as ' OR 1=1 -- as password."
+    ],
+    "expected_result": "Each attempt is refused with a clear message, no session is created, no HTTP 500, and the message does not reveal which of e-mail or password was wrong.",
+    "tags": [
+      "auth",
+      "login",
+      "negative"
+    ]
+  },
+  {
+    "id": "UC-ORD-016",
+    "chapter": "Orders",
+    "doc_path": "docs/manual/orders.md",
+    "section_number": "1.2",
+    "section_title": "Order list",
+    "role": "viewer",
+    "title": "Customer filter with special characters or very long text does not break the page",
+    "type": "negative",
+    "priority": "P2",
+    "preconditions": [
+      "The app is running"
+    ],
+    "steps": [
+      "Enter %, _ , a single quote, <script>alert(1)</script> and a 500-character text in the Customer field, pressing Apply each time.",
+      "Enter only spaces and apply."
+    ],
+    "expected_result": "The page shows matching orders or \"No orders found.\" with no HTTP 500, no script execution and no broken layout.",
+    "tags": [
+      "orders",
+      "filter",
+      "negative",
+      "security"
+    ]
+  },
+  {
+    "id": "UC-ORD-018",
+    "chapter": "Orders",
+    "doc_path": "docs/manual/orders.md",
+    "section_number": "1.3",
+    "section_title": "New order",
+    "role": "operator",
+    "title": "Invalid quantities are refused with a message and no order is created",
+    "type": "negative",
+    "priority": "P1",
+    "preconditions": [
+      "The app is running"
+    ],
+    "steps": [
+      "Open New order and fill valid customer, product and price.",
+      "Try quantity 0, -1, 1000, 2.5, abc and empty, submitting each time.",
+      "Check the order list after the attempts."
+    ],
+    "expected_result": "Each invalid quantity is refused with a message saying why, the entered values stay in the form, and no order appears in the list.",
+    "tags": [
+      "orders",
+      "validation",
+      "negative"
+    ]
+  },
+  {
+    "id": "UC-ORD-022",
+    "chapter": "Orders",
+    "doc_path": "docs/manual/orders.md",
+    "section_number": "1.4",
+    "section_title": "Order details",
+    "role": "operator",
+    "title": "Opening an order number that does not exist shows a clean not-found page",
+    "type": "negative",
+    "priority": "P2",
+    "preconditions": [
+      "The app is running"
+    ],
+    "steps": [
+      "Sign in as the operator.",
+      "Open an order details address with a number that does not exist, then with letters and with 0.",
+      "Return to the list."
+    ],
+    "expected_result": "A clear not-found message is shown each time, with no HTTP 500 and no stack trace. The list still works.",
+    "tags": [
+      "orders",
+      "details",
+      "negative"
+    ]
+  },
+  {
+    "id": "UC-ORD-039",
+    "chapter": "Orders",
+    "doc_path": "docs/manual/orders.md",
+    "section_number": "1.5",
+    "section_title": "Export",
+    "role": "supervisor",
+    "title": "Export with no matching orders and with commas, quotes and Polish letters in customer names",
+    "type": "negative",
+    "priority": "P2",
+    "preconditions": [
+      "The app is running",
+      "Orders exist whose customer names contain a comma, a double quote and non-ASCII letters"
+    ],
+    "steps": [
+      "Filter so that nothing matches and press Export CSV.",
+      "Clear the filters and export again.",
+      "Open the file in a spreadsheet application."
+    ],
+    "expected_result": "The empty export gives a valid file without crashing (HTTP 500). Special characters are escaped so every row has the same number of columns and letters are readable.",
+    "tags": [
+      "orders",
+      "export",
+      "negative",
+      "encoding"
+    ]
   }
 ]

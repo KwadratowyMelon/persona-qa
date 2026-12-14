@@ -5,6 +5,6 @@
   {"id": "confirm", "use_case": "UC-ORD-005", "on_path": true, "bug": "An order is deleted without asking for confirmation"},
   {"id": "export", "use_case": "UC-ORD-004", "on_path": true, "bug": "The CSV contains all orders, not the filtered list"},
   {"id": "approve", "use_case": "UC-ORD-003", "on_path": false, "bug": "An operator sees Approve and can use it"},
-  {"id": "search", "use_case": "UC-ORD-001", "on_path": false, "bug": "An apostrophe in the customer search gives HTTP 500"},
-  {"id": "quantity", "use_case": "UC-ORD-002", "on_path": false, "bug": "Orders with quantity 0 or below, or above 999, are accepted"}
+  {"id": "search", "use_case": "UC-ORD-016", "on_path": true, "bug": "An apostrophe in the customer search gives HTTP 500"},
+  {"id": "quantity", "use_case": "UC-ORD-018", "on_path": true, "bug": "Orders with quantity 0 or below, or above 999, are accepted"}
 ]

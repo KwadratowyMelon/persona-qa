@@ -104,7 +104,7 @@ def test_use_cases_point_at_real_manual_sections() -> None:
     cases = json.loads((ROOT / "benchmark/usecases.json").read_text(encoding="utf-8"))
     for uc in cases:
         assert titles.get(uc["section_number"]) == uc["section_title"], (uc["id"], titles)
-    assert {b["use_case"] for b in json.loads((ROOT / "benchmark/bugs.json").read_text(encoding="utf-8"))} == {uc["id"] for uc in cases}
+    assert {b["use_case"] for b in json.loads((ROOT / "benchmark/bugs.json").read_text(encoding="utf-8"))} <= {uc["id"] for uc in cases}
 
 
 if __name__ == "__main__":
