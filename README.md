@@ -172,6 +172,8 @@ CI runs them on Linux and Windows, and installs the harness into an empty projec
 
 The Playwright MCP version is pinned in `qa/mcp-playwright.cjs`. Set `QA_PLAYWRIGHT_MCP_VERSION` to try another one.
 
+[`benchmark/`](benchmark/README.md) measures `/qa-test` on a demo app with planted bugs. In the first run it found 6 of 8, with no false alarms.
+
 ---
 
 ## License
