@@ -1,7 +1,9 @@
 """Regression checks for qa_cli.py. Run: python tests/test_qa_cli.py (no dependencies)."""
 import json
-import subprocess
+import os
+import shutil
 import sqlite3
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -212,8 +214,6 @@ def test_reworded_bug_in_same_use_case_is_a_duplicate() -> None:
 
 
 def test_git_bash_rewritten_wiki_page_is_restored() -> None:
-    import os
-    import shutil
     if not shutil.which("cygpath"):
         return  # only Git Bash on Windows rewrites paths
     root = subprocess.run(["cygpath", "-m", "/"], capture_output=True, text=True).stdout.strip().rstrip("/")
@@ -228,6 +228,43 @@ def test_git_bash_rewritten_wiki_page_is_restored() -> None:
             os.environ.pop("MSYSTEM")
         else:
             os.environ["MSYSTEM"] = old
+
+
+def test_bug_report_uses_severity_and_priority_from_the_json_file() -> None:
+    root = use_tmp_repo()
+    for sev, prio, want in (("1 - Critical", 1, ("1 - Critical", 1)), ("high", "P1", ("2 - High", 1)), (None, None, ("3 - Medium", 2))):
+        bug = {"title": f"Bug {sev}", "steps": ["s"], "actual": "a", "expected": "e", "severity": sev, "priority": prio}
+        (root / "bug.json").write_text(json.dumps({k: v for k, v in bug.items() if v is not None}))
+        q.cmd_bug_report(q.build_parser().parse_args(["bug-report", "--json-file", str(root / "bug.json")]))
+        assert sqlite3.connect(q.DB_PATH).execute("SELECT severity, priority FROM local_bugs ORDER BY id DESC").fetchone() == want
+
+
+def test_each_vulnerability_gets_its_own_issue() -> None:
+    root = use_tmp_repo()
+    path = "src/backend/Application/Controllers/BillingController.cs"
+    sqli = {"title": "SQL injection in order search", "category": "injection", "file": path}
+
+    def publish(*findings: dict) -> list:
+        (root / "f.json").write_text(json.dumps({"findings": findings}))
+        q.cmd_vuln_report(q.build_parser().parse_args(["vuln-report", "--findings-file", str(root / "f.json")]))
+        rows = sqlite3.connect(q.DB_PATH).execute("SELECT tracker_action FROM local_vulnerabilities ORDER BY id").fetchall()
+        return [r[0] for r in rows][-len(findings):]
+
+    same_file = {"title": "Missing authorization on invoice delete", "category": "authorization", "file": path}
+    other_file = {**sqli, "file": path.replace("Billing", "Orders")}
+    assert publish(sqli, same_file, other_file) == ["created"] * 3
+    reworded = {**sqli, "title": "SQL injection in the order search field"}
+    assert publish(sqli, reworded) == ["commented"] * 2
+
+
+def test_piped_output_is_utf8() -> None:
+    root = use_tmp_repo()
+    shutil.copy(q.__file__, root / "qa/qa_cli.py")
+    (root / "docs/manual").mkdir(parents=True)
+    (root / "docs/manual/a.md").write_text("# Zamówienia\nkrok 1 → krok 2 ✅\n", encoding="utf-8")
+    env = {k: v for k, v in os.environ.items() if k not in ("PYTHONUTF8", "PYTHONIOENCODING")}
+    res = subprocess.run([sys.executable, str(root / "qa/qa_cli.py"), "manual-read", "--page", "docs/manual/a.md"], capture_output=True, env=env)
+    assert "krok 1 → krok 2 ✅" in res.stdout.decode("utf-8"), res.stderr
 
 
 if __name__ == "__main__":

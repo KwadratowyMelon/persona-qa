@@ -11,6 +11,7 @@ import argparse
 import base64
 import datetime as dt
 import getpass
+import hashlib
 import html
 import json
 import os
@@ -905,6 +906,8 @@ def dup_score(title: str, other_title: str, other_tags: set[str], marker_tag: st
         # Same use case (uc:) or same finding (sec:). The agent rewords its titles on every run, so the tag
         # decides; a second, different bug in the same use case becomes a comment rather than a duplicate.
         return 0.9 + sim / 10
+    if marker_tag and marker_tag.startswith("sec:") and not any(t.startswith(marker_tag[:12]) for t in other_tags):
+        return 0.0  # "sec:" + 8 hex digits of the file: a finding in another file is another vulnerability
     return sim
 
 
@@ -1378,8 +1381,8 @@ def cmd_bug_report(args: argparse.Namespace) -> None:
     uc_id = args.uc_id or payload.get("uc_id")
     role = args.role or payload.get("role")
     account = args.account or payload.get("account")
-    severity = args.severity or payload.get("severity", "3 - Medium")
-    priority = int(args.priority or payload.get("priority", 2))
+    severity = map_vuln_severity(args.severity or payload.get("severity", ""))[0]  # trackers reject any other spelling
+    priority = int(str(args.priority or payload.get("priority") or 2).upper().lstrip("P"))
     shots_raw = args.screenshot or payload.get("screenshots") or ([payload["screenshot"]] if payload.get("screenshot") else [])
     shots = [Path(s) for s in shots_raw if s]
 
@@ -1449,7 +1452,9 @@ def cmd_vuln_report(args: argparse.Namespace) -> None:
         fpath = f.get("file") or f.get("file_path") or f.get("location") or ""
         lines = str(f.get("lines") or f.get("line_range") or f.get("line") or "")
         loc = f"{fpath}:{lines}" if (fpath and lines) else (fpath or "repository")
-        fkey = f"sec:{slugify(f'{fpath}-{cat}-{title}')[:45]}"
+        # Hashed, not cut to the tracker's label length: a long path left no room for the category and the title, so
+        # every finding in one file got the same key and only the first was filed.
+        fkey = "sec:" + "-".join(hashlib.sha256(s.lower().encode("utf-8")).hexdigest()[:8] for s in (str(fpath), f"{cat}\n{title}"))
 
         parts = [p for p in [
             f"Attacker/Input: {f['attacker']}" if f.get("attacker") else "",
@@ -1685,8 +1690,8 @@ def build_parser() -> argparse.ArgumentParser:
     pbr.add_argument("--uc-id")
     pbr.add_argument("--role")
     pbr.add_argument("--account")
-    pbr.add_argument("--severity", default="3 - Medium")
-    pbr.add_argument("--priority", type=int, default=2)
+    pbr.add_argument("--severity", help='default: the JSON file\'s value, else "3 - Medium"')
+    pbr.add_argument("--priority", type=int, help="default: the JSON file's value, else 2")
     pbr.add_argument("--screenshot", action="append")
     pbr.add_argument("--system-info", default="")
     pbr.add_argument("--iteration")
@@ -1744,6 +1749,10 @@ COMMANDS = {
 
 
 def main() -> None:
+    # On Windows a piped stdout uses the ANSI code page, so one "→" in a manual crashed manual-sections and
+    # Claude Code, which reads UTF-8, got every other non-ASCII letter garbled.
+    for stream in (sys.stdin, sys.stdout, sys.stderr):
+        stream.reconfigure(encoding="utf-8")
     parser = build_parser()
     args = parser.parse_args()
     COMMANDS[args.cmd](args)
