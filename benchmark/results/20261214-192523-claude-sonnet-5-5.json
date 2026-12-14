@@ -1,0 +1,65 @@
+{
+  "date": "2026-12-14",
+  "model": "claude-sonnet-5-5",
+  "planted": [],
+  "only": null,
+  "cost_usd": 0.72,
+  "minutes": 3.8,
+  "turns": 84,
+  "ended": "success",
+  "denied_tools": [],
+  "runs": [
+    {
+      "uc_id": "UC-ORD-011",
+      "result": "pass",
+      "notes": "Empty, wrong password, unknown e-mail and SQL-like inputs all give the same generic 'Wrong e-mail or password.' message, no 500, no session. Empty fields also blocked client-side by required."
+    },
+    {
+      "uc_id": "UC-ORD-001",
+      "result": "pass",
+      "notes": "Open filter, customer search (case-insensitive), and Total sort asc/desc all correct; sort links keep the active filter."
+    },
+    {
+      "uc_id": "UC-ORD-016",
+      "result": "pass",
+      "notes": "%, _, quote, script tag, 500 chars, spaces-only and SQL-like text in Customer filter all return 200 with 'No orders found.' or matches; no script reflected, no overflow."
+    },
+    {
+      "uc_id": "UC-ORD-002",
+      "result": "pass",
+      "notes": "Created order 1009 (12.50 x 7, 10% discount): status Open, total 78.75 as expected, appears in list."
+    },
+    {
+      "uc_id": "UC-ORD-018",
+      "result": "pass",
+      "notes": "Quantities 0, -1, 1000, 2.5, abc, empty all refused with a message, entered values kept, no orders created. Side note: Arabic-Indic digit quantity accepted as 3 (order 1010 created, harmless)."
+    },
+    {
+      "uc_id": "UC-ORD-022",
+      "result": "pass",
+      "notes": "Non-existent, non-numeric, 0, negative, decimal, huge and script-like order ids all give a clean 404 'Not found' page with navigation, no stack trace; list still works."
+    },
+    {
+      "uc_id": "UC-ORD-004",
+      "result": "pass",
+      "notes": "Approved open order 1003; Approved filter shows 1002/1003/1005; CSV export matches list rows and order, including when sorted by Total desc (export link carries sort)."
+    },
+    {
+      "uc_id": "UC-ORD-039",
+      "result": "pass",
+      "notes": "Empty export returns valid CSV with header only; export with comma, double quote and Polish letters is correctly quoted/escaped, UTF-8 with BOM, constant column count."
+    },
+    {
+      "uc_id": "UC-ORD-005",
+      "result": "pass",
+      "notes": "Delete shows confirm dialog; cancel keeps order 1010; confirm deletes it, redirects to list with message, order gone (404, not in list)."
+    },
+    {
+      "uc_id": "UC-ORD-003",
+      "result": "pass",
+      "notes": "Note saved on order 1009 shows with operator's e-mail and persists after returning to the list and reopening the order."
+    }
+  ],
+  "reports": [],
+  "added_to_manual": []
+}

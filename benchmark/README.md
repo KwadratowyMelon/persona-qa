@@ -1,6 +1,6 @@
 # Benchmark: how many planted bugs does `/qa-test` find?
 
-`app.py` is a small order-tracking app with 8 planted bugs, which can be switched on and off one by one. `/qa-test` gets the user manual and 5 use cases, then tests the running app in a browser. It works in a temporary project without the app's source and without the list of bugs.
+`app.py` is a small order-tracking app with 8 planted bugs, which can be switched on and off one by one. `/qa-test` gets the user manual and the use cases, then tests the running app in a browser. It works in a temporary project without the app's source and without the list of bugs.
 
 ```bash
 python benchmark/run.py               # all 8 bugs; uses your Claude subscription or API key
@@ -11,29 +11,42 @@ python tests/test_benchmark.py        # checks the app itself, free
 
 ## Results
 
-One run so far, so this is a first look and not an average.
+Claude Sonnet 5.5, 2026-12-14:
 
-| Date | Model | Planted bugs found | False alarms | Time | Cost at API prices |
-|---|---|---|---|---|---|
-| 2026-12-14 | Claude Sonnet 5.5 | **6 of 8** | 0 of 6 filed bugs | 4.4 min | $0.85 |
+| Run | Use cases | Planted bugs found | Bugs filed | False alarms | Duplicates | Time | Cost at API prices |
+|---|---|---|---|---|---|---|---|
+| 1 | 5 normal tasks | 6 of 8 | 6 | 0 | 0 | 4.4 min | $0.85 |
+| 2 | 5 normal + 5 negative | **8 of 8** | 8 | 0 | 0 | 8.2 min | $1.04 |
+| 3 | 5 normal + 5 negative | **8 of 8** | 9 | 0 | 1 | 6.6 min | $0.89 |
+| 4, app without bugs | 5 normal + 5 negative | none to find | 0 | 0 | 0 | 3.8 min | $0.72 |
 
-| Planted bug | On the path of a use case | Found |
-|---|---|---|
-| Discount is taken off one unit only | yes | yes |
-| Sorting by Total compares text | yes | yes |
-| "Note saved." is shown, but the note is lost | yes | yes |
-| Order is deleted without confirmation | yes | yes |
-| CSV export ignores the filters | yes | yes |
-| Operator can approve orders | no | yes |
-| Apostrophe in the customer search gives HTTP 500 | no | no |
-| Quantity outside 1-999 is accepted | no | no |
+| Planted bug | Run 1 | Run 2 | Run 3 |
+|---|---|---|---|
+| Discount is taken off one unit only | yes | yes | yes |
+| Sorting by Total compares text | yes | yes | yes |
+| "Note saved." is shown, but the note is lost | yes | yes | yes |
+| Order is deleted without confirmation | yes | yes | yes |
+| CSV export ignores the filters | yes | yes | yes |
+| Operator can approve orders (in no use case) | yes | yes | yes |
+| Apostrophe in the customer search gives HTTP 500 | no | yes | yes |
+| Quantity outside 1-999 is accepted | no | yes | yes |
 
-It also found the `/` shortcut, which the manual leaves out on purpose, and documented it.
+What this shows:
 
-**What went wrong:** the operator bug was first added as a comment to the discount bug, because both came up in the same use case and `bug-report` treats that as a duplicate. The agent noticed and filed it again as a separate bug. This is fixed: `bug-report` now asks the agent instead of deciding for it. In a check of that use case, both bugs were filed separately, and a second run added comments to them instead of filing them again.
+- **The use cases decide what is found.** Run 1 missed the two bugs that need unusual input. With negative use cases for them, both later runs found both.
+- **The agent also looks around.** No use case covers the operator's Approve button, and every run reported it.
+- **Same cause, two bugs.** In run 3 the broken export was filed twice, from two use cases, although the agent wrote that the cause is the same.
+- **Undocumented features are hit and miss.** The manual leaves out the `/` shortcut on purpose. Runs 1 and 2 found and documented it, runs 3 and 4 did not.
+
+Run 1 also showed that `bug-report` merged different bugs of one use case. That was fixed before run 2, together with two small unplanned flaws of the demo app.
+
+## Where the use cases come from
+
+The first 5 are written by hand. The other 5 were written by `/qa-generate`, which saw only the manual. It made 36 new use cases. The first `negative` one of each of the 5 sections was taken, a rule set before the generator ran. It took 1.5 minutes and $0.23.
 
 ## Limits
 
-- The bugs, the manual and the use cases have one author. The manual states the correct behaviour clearly, which real manuals often do not.
-- All 5 use cases are normal daily tasks. `/qa-generate` also writes negative and edge cases, which would probably reach the two missed bugs. That is not measured yet.
+- Four runs of one model on one small app. A real app is larger and its bugs are less isolated.
+- The bugs and the manual have one author, and the manual states the correct behaviour clearly. Real manuals often do not.
+- With 10 use cases, 7 of the 8 bugs are on the path of one.
 - Reported bugs are matched with `bugs.json` by hand. The raw output is in `results/`.

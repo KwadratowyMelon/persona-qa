@@ -1,0 +1,138 @@
+{
+  "date": "2026-12-14",
+  "model": "claude-sonnet-5-5",
+  "planted": [
+    "approve",
+    "confirm",
+    "export",
+    "note",
+    "quantity",
+    "search",
+    "sort",
+    "total"
+  ],
+  "only": null,
+  "cost_usd": 0.89,
+  "minutes": 6.6,
+  "turns": 98,
+  "ended": "success",
+  "denied_tools": [],
+  "runs": [
+    {
+      "uc_id": "UC-ORD-001",
+      "result": "fail",
+      "notes": "Open filter and customer search work, but sorting by Total is alphabetical (100.00, 1140.00, 247.50, ... 9.00) instead of by amount."
+    },
+    {
+      "uc_id": "UC-ORD-016",
+      "result": "fail",
+      "notes": "A single quote in the Customer filter returns HTTP 500 (Server error page); other special characters and 500 chars are handled."
+    },
+    {
+      "uc_id": "UC-ORD-011",
+      "result": "pass",
+      "notes": "Empty, wrong-password, unknown e-mail and SQL-like inputs all give the same 'Wrong e-mail or password.' message, no HTTP 500, no session created."
+    },
+    {
+      "uc_id": "UC-ORD-018",
+      "result": "fail",
+      "notes": "Quantities 0, -1 and 1000 are accepted and create orders 1009-1011; only 2.5, abc and empty are refused."
+    },
+    {
+      "uc_id": "UC-ORD-002",
+      "result": "fail",
+      "notes": "Order created as Open, but total with 10% discount is 98.00 instead of 90.00; operator also sees and can use Approve."
+    },
+    {
+      "uc_id": "UC-ORD-003",
+      "result": "fail",
+      "notes": "Saving a note shows 'Note saved.' but the order still says 'No notes yet.', also after reopening."
+    },
+    {
+      "uc_id": "UC-ORD-022",
+      "result": "pass",
+      "notes": "Order numbers 99999, abc, 0 and -5 all give a clean 404 'Not found' page with no trace; the list still works."
+    },
+    {
+      "uc_id": "UC-ORD-004",
+      "result": "fail",
+      "notes": "Approve works (order becomes Approved), but Export CSV ignores the filters and exports all 12 orders instead of the 4 approved ones."
+    },
+    {
+      "uc_id": "UC-ORD-039",
+      "result": "fail",
+      "notes": "Escaping and UTF-8 are fine, but an export with a no-match filter returns all orders instead of just the header (filters ignored)."
+    },
+    {
+      "uc_id": "UC-ORD-005",
+      "result": "fail",
+      "notes": "Delete removes the order immediately; no confirmation and no way to cancel."
+    }
+  ],
+  "reports": [
+    {
+      "uc_id": "UC-ORD-001",
+      "issue": "BUG-0001",
+      "action": "created",
+      "severity": "3 - Medium",
+      "title": "Order list sorts Total as text instead of by amount"
+    },
+    {
+      "uc_id": "UC-ORD-016",
+      "issue": "BUG-0002",
+      "action": "created",
+      "severity": "2 - High",
+      "title": "HTTP 500 Server error when the Customer filter contains a single quote"
+    },
+    {
+      "uc_id": "UC-ORD-018",
+      "issue": "BUG-0003",
+      "action": "created",
+      "severity": "2 - High",
+      "title": "Orders are created with quantity 0, -1 or 1000 although the allowed range is 1 to 999"
+    },
+    {
+      "uc_id": "UC-ORD-002",
+      "issue": "BUG-0004",
+      "action": "created",
+      "severity": "2 - High",
+      "title": "Order total is too high when a discount is entered (10% of unit price taken off instead of 10% of the whole amount)"
+    },
+    {
+      "uc_id": "UC-ORD-002",
+      "issue": "BUG-0005",
+      "action": "created",
+      "severity": "1 - Critical",
+      "title": "Operator sees an Approve button on open orders and can approve them"
+    },
+    {
+      "uc_id": "UC-ORD-003",
+      "issue": "BUG-0006",
+      "action": "created",
+      "severity": "2 - High",
+      "title": "Saved note is not shown under the order (\"Note saved.\" but \"No notes yet.\")"
+    },
+    {
+      "uc_id": "UC-ORD-004",
+      "issue": "BUG-0007",
+      "action": "created",
+      "severity": "2 - High",
+      "title": "Export CSV ignores the current filters and sorting and always exports all orders"
+    },
+    {
+      "uc_id": "UC-ORD-039",
+      "issue": "BUG-0008",
+      "action": "created",
+      "severity": "3 - Medium",
+      "title": "Export CSV with a filter that matches nothing returns all orders instead of an empty file"
+    },
+    {
+      "uc_id": "UC-ORD-005",
+      "issue": "BUG-0009",
+      "action": "created",
+      "severity": "2 - High",
+      "title": "Delete button removes the order immediately without a confirmation dialog"
+    }
+  ],
+  "added_to_manual": []
+}
