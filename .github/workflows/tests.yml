@@ -25,6 +25,7 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       - run: python tests/test_qa_cli.py
+      - run: python tests/test_benchmark.py
       - name: Install into an empty project, path with a space
         run: |
           ./install.sh "$RUNNER_TEMP/my app"

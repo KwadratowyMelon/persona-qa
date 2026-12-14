@@ -1,0 +1,10 @@
+[
+  {"id": "total", "use_case": "UC-ORD-002", "on_path": true, "bug": "The discount is taken off one unit only, so the total is too high"},
+  {"id": "sort", "use_case": "UC-ORD-001", "on_path": true, "bug": "Sorting by Total compares text: 100.00 comes before 9.00"},
+  {"id": "note", "use_case": "UC-ORD-003", "on_path": true, "bug": "\"Note saved.\" is shown, but the note is lost"},
+  {"id": "confirm", "use_case": "UC-ORD-005", "on_path": true, "bug": "An order is deleted without asking for confirmation"},
+  {"id": "export", "use_case": "UC-ORD-004", "on_path": true, "bug": "The CSV contains all orders, not the filtered list"},
+  {"id": "approve", "use_case": "UC-ORD-003", "on_path": false, "bug": "An operator sees Approve and can use it"},
+  {"id": "search", "use_case": "UC-ORD-001", "on_path": false, "bug": "An apostrophe in the customer search gives HTTP 500"},
+  {"id": "quantity", "use_case": "UC-ORD-002", "on_path": false, "bug": "Orders with quantity 0 or below, or above 999, are accepted"}
+]

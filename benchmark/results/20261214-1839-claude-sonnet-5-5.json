@@ -1,0 +1,100 @@
+{
+  "date": "2026-12-14",
+  "model": "claude-sonnet-5-5",
+  "planted": [
+    "approve",
+    "confirm",
+    "export",
+    "note",
+    "quantity",
+    "search",
+    "sort",
+    "total"
+  ],
+  "cost_usd": 0.85,
+  "minutes": 4.4,
+  "turns": 103,
+  "ended": "success",
+  "denied_tools": [],
+  "runs": [
+    {
+      "uc_id": "UC-ORD-001",
+      "result": "fail",
+      "notes": "Status filter and customer search work. Sorting by Total compares amounts as text (1140.00 before 247.50) in both directions."
+    },
+    {
+      "uc_id": "UC-ORD-002",
+      "result": "fail",
+      "notes": "Order created as Open but total is 86.25 instead of 78.75 (discount applied to one unit only). Also found operator can see and use Approve (BUG-0003)."
+    },
+    {
+      "uc_id": "UC-ORD-003",
+      "result": "fail",
+      "notes": "Note save shows 'Note saved.' but the note never appears on the order, immediately or after reopening (reproduced on 1004 and 1003)."
+    },
+    {
+      "uc_id": "UC-ORD-004",
+      "result": "fail",
+      "notes": "Approve works and Approved filter is correct, but Export CSV contains all 9 orders regardless of filters or sort."
+    },
+    {
+      "uc_id": "UC-ORD-005",
+      "result": "fail",
+      "notes": "Delete removed the order immediately with no confirmation dialog, so cancelling was impossible."
+    }
+  ],
+  "reports": [
+    {
+      "uc_id": "UC-ORD-001",
+      "issue": "BUG-0001",
+      "action": "created",
+      "severity": "3 - Medium",
+      "title": "Sorting the order list by Total orders amounts as text instead of numbers"
+    },
+    {
+      "uc_id": "UC-ORD-002",
+      "issue": "BUG-0002",
+      "action": "created",
+      "severity": "2 - High",
+      "title": "Order total is wrong when a discount is entered (discount applied to one unit instead of the whole amount)"
+    },
+    {
+      "uc_id": "UC-ORD-002",
+      "issue": "BUG-0002",
+      "action": "commented",
+      "severity": "1 - Critical",
+      "title": "Operator sees an Approve button on order details and can approve an order"
+    },
+    {
+      "uc_id": null,
+      "issue": "BUG-0003",
+      "action": "created",
+      "severity": "1 - Critical",
+      "title": "Operator sees an Approve button on order details and can approve an order"
+    },
+    {
+      "uc_id": "UC-ORD-003",
+      "issue": "BUG-0004",
+      "action": "created",
+      "severity": "2 - High",
+      "title": "Saved order note is lost: 'Note saved.' is shown but the order still says 'No notes yet.'"
+    },
+    {
+      "uc_id": "UC-ORD-004",
+      "issue": "BUG-0005",
+      "action": "created",
+      "severity": "2 - High",
+      "title": "Export CSV ignores the current filters and sorting and exports every order"
+    },
+    {
+      "uc_id": "UC-ORD-005",
+      "issue": "BUG-0006",
+      "action": "created",
+      "severity": "2 - High",
+      "title": "Deleting an order has no confirmation dialog and the order is removed immediately"
+    }
+  ],
+  "added_to_manual": [
+    "### Search shortcut *(Added by QA-AI)*"
+  ]
+}

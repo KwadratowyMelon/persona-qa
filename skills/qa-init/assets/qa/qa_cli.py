@@ -935,13 +935,73 @@ def detect_ado_sprint(cfg: dict[str, Any], override: str | None = None) -> str:
 def dup_score(title: str, other_title: str, other_tags: set[str], marker_tag: str | None) -> float:
     """How likely an open QA-AI issue is the same bug (>= 0.62 means comment on it instead of filing a new one)."""
     sim = title_similarity(title, other_title)
-    if marker_tag and marker_tag.lower() in other_tags:
-        # Same use case (uc:) or same finding (sec:). The agent rewords its titles on every run, so the tag
-        # decides; a second, different bug in the same use case becomes a comment rather than a duplicate.
-        return 0.9 + sim / 10
-    if marker_tag and marker_tag.startswith("sec:") and not any(t.startswith(marker_tag[:12]) for t in other_tags):
-        return 0.0  # "sec:" + 8 hex digits of the file: a finding in another file is another vulnerability
+    if marker_tag and marker_tag.startswith("sec:"):
+        if marker_tag.lower() in other_tags:
+            return 0.9 + sim / 10  # the same finding
+        if not any(t.startswith(marker_tag[:12]) for t in other_tags):
+            return 0.0  # "sec:" + 8 hex digits of the file: a finding in another file is another vulnerability
     return sim
+
+
+def find_duplicate(title: str, issues: list[dict[str, Any]], marker_tag: str | None, same_as: str | None) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
+    """The open issue to comment on, and the ones to ask the caller about: same use case, but another title.
+
+    The agent words one bug differently on every run, and one use case can have several bugs. Title similarity cannot
+    tell these two apart (real runs: 0.15 and 0.25 for the same bug, 0.07 for another), but whoever saw the bug can.
+    """
+    if same_as and same_as.lower() == "new":
+        return None, []
+    if same_as:
+        hit = next((i for i in issues if i["id"].lower() == same_as.lstrip("#").lower()), None)
+        if not hit:
+            raise RuntimeError(f'same_as "{same_as}" is not an open bug filed by Persona-QA. Use the id of one, or "new".')
+        return hit, []
+    best = max(issues, key=lambda i: dup_score(title, i["title"], i["tags"], marker_tag), default=None)
+    if best and dup_score(title, best["title"], best["tags"], marker_tag) >= 0.62:
+        return best, []
+    return None, [i for i in issues if marker_tag and marker_tag.lower() in i["tags"]]
+
+
+def open_qa_issues(cfg: dict[str, Any], qa_label: str) -> list[dict[str, Any]]:
+    """The tracker's open issues with QA-AI's label, as {id, title, url, tags}. Issues filed by people are never duplicates."""
+    provider = cfg["tracker"]["provider"]
+    if provider == "github":
+        repo_args = ["--repo", cfg["tracker"]["github_repo"]] if cfg["tracker"].get("github_repo") else []
+        res = subprocess.run(
+            ["gh", "issue", "list", *repo_args, "--state", "open", "--limit", "150", "--json", "number,title,labels,url",
+             *(["--label", qa_label] if qa_label else [])],
+            capture_output=True,
+            text=True, encoding="utf-8", errors="replace",
+        )
+        found = json.loads(res.stdout) if res.returncode == 0 and res.stdout.strip() else []
+        return [{"id": str(i["number"]), "title": i["title"], "url": i["url"], "tags": [lb["name"].lower() for lb in i["labels"]]} for i in found]
+
+    if provider == "azure-devops":
+        proj, org = cfg["tracker"]["azure_project"], cfg["tracker"]["azure_org"].rstrip("/")
+        wiql = {
+            "query": (
+                f"SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = '{proj}' "
+                "AND [System.WorkItemType] = 'Bug' AND [System.State] NOT IN ('Closed', 'Removed') "
+                + (f"AND [System.Tags] CONTAINS '{qa_label.replace(chr(39), chr(39) * 2)}' " if qa_label else "")
+                + "ORDER BY [System.CreatedDate] DESC"
+            )
+        }
+        wres = ado_request(cfg, "/_apis/wit/wiql?$top=150&api-version=7.1", method="POST", body=wiql)
+        ids = [w["id"] for w in (wres.get("workItems") or [])][:150]
+        if not ids:
+            return []
+        batch = ado_request(cfg, "/_apis/wit/workitemsbatch?api-version=7.1", method="POST",
+                            body={"ids": ids, "fields": ["System.Id", "System.Title", "System.State", "System.Tags"]})
+        return [{"id": str(it["id"]), "title": it["fields"].get("System.Title", ""), "url": f"{org}/{proj}/_workitems/edit/{it['id']}",
+                 "tags": [t.strip().lower() for t in (it["fields"].get("System.Tags") or "").split(";")]} for it in batch.get("value") or []]
+
+    issues = []
+    for bf in sorted((REPO_ROOT / cfg["tracker"].get("local_bugs_dir", "qa/bugs")).glob("BUG-*.md")):
+        txt = bf.read_text(encoding="utf-8")
+        m = re.search(r"\*\*Tags\*\*: ([^\n]*)", txt)
+        issues.append({"id": bf.stem, "title": txt.split("\n", 1)[0].lstrip("# ").strip(), "url": str(bf),
+                       "tags": [t.strip().lower() for t in (m.group(1) if m else "").split(",")]})
+    return issues
 
 
 def report_issue(
@@ -962,32 +1022,24 @@ def report_issue(
     system_info_extra: str,
     iteration_override: str | None,
     dry_run: bool,
+    same_as: str | None = None,
 ) -> dict[str, Any]:
     provider = cfg["tracker"]["provider"]
     branch = git_out("branch", "--show-current")
     commit = git_out("rev-parse", "--short", "HEAD")
     clean_tags = list(dict.fromkeys(t.strip() for t in [*(cfg["tracker"].get("default_labels") or []), *tags] if t and t.strip()))
-    # Only QA-AI's own issues are duplicate candidates, so re-confirmation comments never land on human-filed bugs.
-    qa_label = (cfg["tracker"].get("default_labels") or [""])[0].strip()
     shots_md = "".join(f"\n- `{sp.as_posix()}`" for sp in screenshots if sp)
+    best_dup, ask = find_duplicate(title, open_qa_issues(cfg, (cfg["tracker"].get("default_labels") or [""])[0].strip()), marker_tag, same_as)
+    if ask:
+        return {
+            "action": "undecided", "provider": provider, "title": title, "open_bugs_of_this_use_case": [{k: i[k] for k in ("id", "title", "url")} for i in ask],
+            "next": 'Nothing was filed yet. Is this the same defect as one of these bugs? Then set "same_as" to its id in the JSON file, '
+                    'otherwise set "same_as" to "new". Then run bug-report again.',
+        }
 
     # --- 1. GITHUB ISSUES ---
     if provider == "github":
         repo_args = ["--repo", cfg["tracker"]["github_repo"]] if cfg["tracker"].get("github_repo") else []
-        res = subprocess.run(
-            ["gh", "issue", "list", *repo_args, "--state", "open", "--limit", "150", "--json", "number,title,state,labels,url",
-             *(["--label", qa_label] if qa_label else [])],
-            capture_output=True,
-            text=True, encoding="utf-8", errors="replace",
-        )
-        open_issues = json.loads(res.stdout) if res.returncode == 0 and res.stdout.strip() else []
-        best_dup = None
-        for iss in open_issues:
-            ilabels = {lb.get("name", "").lower() for lb in iss.get("labels", [])}
-            score = dup_score(title, iss.get("title", ""), ilabels, marker_tag)
-            if score >= 0.62 and (not best_dup or score > best_dup["score"]):
-                best_dup = {"id": str(iss["number"]), "title": iss["title"], "url": iss["url"], "score": round(score, 3)}
-
         if dry_run:
             return {"action": "would_comment" if best_dup else "would_create", "provider": "github", "duplicate": best_dup, "title": title, "tags": clean_tags}
 
@@ -1020,31 +1072,6 @@ def report_issue(
         proj = cfg["tracker"]["azure_project"]
         area = cfg["tracker"].get("azure_area_path") or proj
         iteration = detect_ado_sprint(cfg, iteration_override)
-        wiql = {
-            "query": (
-                f"SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = '{proj}' "
-                "AND [System.WorkItemType] = 'Bug' AND [System.State] NOT IN ('Closed', 'Removed') "
-                + (f"AND [System.Tags] CONTAINS '{qa_label.replace(chr(39), chr(39) * 2)}' " if qa_label else "")
-                + "ORDER BY [System.CreatedDate] DESC"
-            )
-        }
-        wres = ado_request(cfg, "/_apis/wit/wiql?$top=150&api-version=7.1", method="POST", body=wiql)
-        ids = [w["id"] for w in (wres.get("workItems") or [])][:150]
-        best_dup = None
-        if ids:
-            batch = ado_request(
-                cfg,
-                "/_apis/wit/workitemsbatch?api-version=7.1",
-                method="POST",
-                body={"ids": ids, "fields": ["System.Id", "System.Title", "System.State", "System.Tags"]},
-            )
-            for it in batch.get("value") or []:
-                f = it.get("fields") or {}
-                btags = {t.strip().lower() for t in (f.get("System.Tags") or "").split(";") if t.strip()}
-                score = dup_score(title, f.get("System.Title", ""), btags, marker_tag)
-                if score >= 0.62 and (not best_dup or score > best_dup["score"]):
-                    best_dup = {"id": str(it["id"]), "title": f.get("System.Title", ""), "score": round(score, 3)}
-
         if dry_run:
             return {"action": "would_comment" if best_dup else "would_create", "provider": "azure-devops", "duplicate": best_dup, "iteration": iteration, "title": title}
 
@@ -1072,7 +1099,7 @@ def report_issue(
             for n, u in att_urls:
                 ops.append({"op": "add", "path": "/relations/-", "value": {"rel": "AttachedFile", "url": u, "attributes": {"comment": n}}})
             ado_request(cfg, f"/_apis/wit/workitems/{wid}?api-version=7.1", method="PATCH", body=ops, content_type="application/json-patch+json")
-            return {"action": "commented", "provider": "azure-devops", "id": wid, "url": f"{org}/{proj}/_workitems/edit/{wid}", "iteration": iteration}
+            return {"action": "commented", "provider": "azure-devops", "id": wid, "url": best_dup["url"], "iteration": iteration}
 
         ops = [
             {"op": "add", "path": "/fields/System.Title", "value": title.strip()},
@@ -1093,20 +1120,14 @@ def report_issue(
     # --- 3. LOCAL MARKDOWN BUGS ---
     bugs_dir = REPO_ROOT / cfg["tracker"].get("local_bugs_dir", "qa/bugs")
     bugs_dir.mkdir(parents=True, exist_ok=True)
-    existing_files = sorted(bugs_dir.glob("BUG-*.md"))
-    for bf in existing_files:
-        txt = bf.read_text(encoding="utf-8")
-        first_line = txt.splitlines()[0].lstrip("# ").strip() if txt.splitlines() else ""
-        m = re.search(r"\*\*Tags\*\*: ([^\n]*)", txt)
-        ftags = {t.strip().lower() for t in (m.group(1) if m else "").split(",") if t.strip()}
-        if dup_score(title, first_line, ftags, marker_tag) >= 0.62:
-            if dry_run:
-                return {"action": "would_comment", "provider": "local", "id": bf.stem, "url": str(bf)}
-            bf.write_text(txt.rstrip() + f"\n\n---\n**Re-confirmed ({now_iso()} @ `{commit}`):** {actual}\n", encoding="utf-8", newline="\n")
-            return {"action": "commented", "provider": "local", "id": bf.stem, "url": str(bf)}
+    if best_dup:
+        if not dry_run:
+            with open(best_dup["url"], "a", encoding="utf-8", newline="\n") as fh:
+                fh.write(f"\n---\n**Re-confirmed ({now_iso()} @ `{commit}`):** {actual}\n")
+        return {"action": "would_comment" if dry_run else "commented", "provider": "local", "id": best_dup["id"], "url": best_dup["url"]}
 
     # Next number after the highest existing one: counting files would reuse (and overwrite) an ID after a deletion.
-    next_num = max((int(m.group(1)) for bf in existing_files if (m := re.fullmatch(r"BUG-(\d+)", bf.stem))), default=0) + 1
+    next_num = max((int(m.group(1)) for bf in bugs_dir.glob("BUG-*.md") if (m := re.fullmatch(r"BUG-(\d+)", bf.stem))), default=0) + 1
     bug_id = f"BUG-{next_num:04d}"
     target = bugs_dir / f"{bug_id}.md"
     if dry_run:
@@ -1420,8 +1441,11 @@ def cmd_bug_report(args: argparse.Namespace) -> None:
         cfg, title=title, steps=steps, actual=actual, expected=expected, severity=severity,
         priority=priority, tags=tags, marker_tag=marker, role=role, account=account, uc_id=uc_id,
         screenshots=shots, system_info_extra=args.system_info or payload.get("system_info", ""),
-        iteration_override=args.iteration, dry_run=args.dry_run,
+        iteration_override=args.iteration, dry_run=args.dry_run, same_as=str(args.same_as or payload.get("same_as") or "") or None,
     )
+    if res["action"] == "undecided":
+        print(json.dumps(res, indent=2, ensure_ascii=False))
+        raise SystemExit(2)  # not 0: a caller that ignores the output must not take the bug for filed
     if not args.dry_run:
         conn = open_db()
         conn.execute(
@@ -1772,6 +1796,7 @@ def build_parser() -> argparse.ArgumentParser:
     pbr.add_argument("--screenshot", action="append")
     pbr.add_argument("--system-info", default="")
     pbr.add_argument("--iteration")
+    pbr.add_argument("--same-as", help='id of the open bug this one repeats, or "new"; needed when the use case already has an open bug with another title')
     pbr.add_argument("--dry-run", action="store_true")
 
     sub.add_parser("audit-init", help="Create qa/security/<timestamp>/ with a pinned copy of the security-audit skill")
