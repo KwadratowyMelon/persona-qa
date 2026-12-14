@@ -2,15 +2,35 @@
 
 [![tests](https://github.com/KwadratowyMelon/persona-qa/actions/workflows/tests.yml/badge.svg)](https://github.com/KwadratowyMelon/persona-qa/actions/workflows/tests.yml)
 
-**Autonomous role-playing QA & source-code security audit harness for Claude Code.**
+**An AI agent that reads your manual, uses your web app the way its different users do, and files the bugs it finds.** It runs in Claude Code and drives a real browser through Playwright MCP.
 
-Instead of brittle hard-coded E2E scripts that only test what developers remembered to assert, **Persona-QA** turns Claude Code into realistic human employees (operators, supervisors, planners, analysts, read-only wallboards, admins) who read your product manual, invent hundreds of persona-scoped use cases, click through your live web app via **Playwright MCP**, file deduplicated bugs, back-fill missing documentation when they discover undocumented UI features, and audit source code for vulnerabilities.
+![The agent signs in as an operator, enters an order of 5 × 20.00 with a 10% discount and expects a total of 90.00. The app shows 98.00, so the agent files a bug. It then notices that the operator can approve orders, which the manual does not allow, and files a second one.](benchmark/demo.gif)
 
-Zero extra API keys or Python pip dependencies required — runs directly on your Claude Code subscription and Python 3.10+ standard library (`sqlite3` + FTS5).
+*A real run on the demo app, shortened. This use case took the agent 1.2 minutes and cost $0.29 at API prices.*
+
+## Does it work?
+
+Measured on a demo app with 8 planted bugs, with Claude Sonnet 5.5:
+
+| Use cases | Runs | Bugs found | False alarms | Cost per run |
+|---|---|---|---|---|
+| 5 everyday tasks | 1 | 6 of 8 | 0 | $0.85 |
+| 5 everyday tasks + 5 with wrong input | 2 | **8 of 8, both times** | 0 | about $1 |
+| the same 10, on the app without bugs | 1 | none to find | 0 | $0.72 |
+
+The agent saw neither the source code nor the list of bugs. This is one small app and four runs: see [how it was measured, and the limits](benchmark/README.md).
+
+## What it does
+
+- **`/qa-generate`** turns every section of your manual into use cases for different roles: everyday tasks, edge cases, wrong input and missing permissions.
+- **`/qa-test`** picks use cases, signs in as the right role and works through the app. It looks for an existing issue before it files a bug (GitHub Issues, Azure DevOps or local Markdown), and adds features that your manual leaves out.
+- **`/qa-audit`** reviews the source code for vulnerabilities and files the confirmed ones.
+
+It needs no pip packages and no extra API key, only Claude Code, Python 3.10+ and Node.js.
 
 ---
 
-## Architecture (Three Autonomous Workflows)
+## Architecture
 
 ```mermaid
 flowchart TD
@@ -172,7 +192,7 @@ CI runs them on Linux and Windows, and installs the harness into an empty projec
 
 The Playwright MCP version is pinned in `qa/mcp-playwright.cjs`. Set `QA_PLAYWRIGHT_MCP_VERSION` to try another one.
 
-[`benchmark/`](benchmark/README.md) measures `/qa-test` on a demo app with planted bugs. With 10 use cases it found all 8 in both runs, for about $1 each, and reported nothing on the same app without bugs. With only the 5 everyday use cases it found 6.
+[`benchmark/`](benchmark/README.md) has the demo app with planted bugs, and the script that measures `/qa-test` on it.
 
 ---
 
