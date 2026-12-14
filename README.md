@@ -64,7 +64,15 @@ Run either **interactively** inside `claude` via slash commands, or **headlessly
 
 Everything is automatic except signing in to Azure (`az login`, device code, once) or GitHub (`gh auth login`). The launchers install a missing `az`/`gh` CLI (winget or Homebrew), start Docker Desktop and the app stack, and run Claude Code headless.
 
-No run ever stops at a permission prompt, and none uses `--dangerously-skip-permissions`: the agent reads manual/wiki text other people can edit, so a planted instruction must not be able to run arbitrary commands. Instead `python qa/qa_cli.py install-claude-settings` (run by the installers and launchers) pre-approves exactly what the skills use in `.claude/settings.json`: `qa_cli.py`, `mkdir -p qa/...`, file edits under `qa/`, the Playwright MCP server, and for audits `node qa/security/...` plus the pinned skill copy. The launchers also pass these rules as `--allowedTools`, because headless Claude Code ignores a project's allow rules until the folder has been trusted interactively once. The settings file makes the interactive `/qa-*` commands prompt-free after Claude Code's one-time "trust this folder" question.
+No run ever stops at a permission prompt, and none uses `--dangerously-skip-permissions`: the agent reads manual/wiki text other people can edit, so a planted instruction must not be able to run arbitrary commands. Instead `python qa/qa_cli.py install-claude-settings` (run by the installers and launchers) pre-approves exactly what the skills use in `.claude/settings.json`: `qa_cli.py`, `mkdir -p qa/...`, edits to `qa/roles.json` and the run files in `qa/local/`, and the Playwright MCP server. The launchers also pass these rules as `--allowedTools`, because headless Claude Code ignores a project's allow rules until the folder has been trusted interactively once. The settings file makes the interactive `/qa-*` commands prompt-free after Claude Code's one-time "trust this folder" question. (`/qa-init`, which you run once, asks before it writes the config.)
+
+What keeps planted text from becoming code:
+
+- The agent cannot edit the harness it runs: not `qa_cli.py`, and not `qa.config.json`, whose `start_command` is a shell command. `manual-update` only writes Markdown pages of the manual.
+- Playwright's `browser_run_code_unsafe` is denied, and its other tools can only save files under `qa/local/`.
+- Only `/qa-audit` may run `node qa/security/...`, through its own `allowed-tools`, for as long as that skill is active.
+
+This is not a sandbox. An audit runs scripts from a folder it can also write to, so audit only code you would run anyway. The browser can open any URL, so whatever the agent can read, including the passwords in `qa/roles.json`, could be sent out. Use throwaway accounts on a test environment, and a container or VM if you don't trust who writes the manual.
 
 ### 1. Schema 1 — Generate Persona Use Cases from Your Manual (`/qa-generate`)
 

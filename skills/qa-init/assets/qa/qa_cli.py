@@ -50,20 +50,31 @@ STOPWORDS = {
 
 _ADO_TOKEN_CACHE: tuple[str, str] | None = None
 
-# Everything /qa-generate, /qa-test and /qa-audit need, pre-approved so runs never stop at a permission
-# prompt (interactive) or a denial (headless -p). Paths are literal on purpose: the skills tell the agent
-# to use literal qa/... paths so these prefixes match, and nothing broader (any node/cp/mkdir) is granted.
+# Everything /qa-generate and /qa-test need, pre-approved so runs never stop at a permission prompt (interactive)
+# or a denial (headless -p). Paths are literal on purpose: the skills tell the agent to use literal qa/... paths
+# so these prefixes match, and nothing broader is granted. The agent reads text other people can write, so nothing
+# it may edit can be something it may also run: not qa_cli.py, not qa.config.json (start_command is a shell command).
+# /qa-audit has to write and run files in qa/security/; those rules live in its SKILL.md, for that skill only.
 CLAUDE_ALLOW = [
-    "Edit(qa/**)",
-    "Write(qa/**)",
+    "Edit(qa/local/*.json)",
+    "Edit(qa/local/runs/**)",
+    "Edit(qa/roles.json)",
     "Bash(python qa/qa_cli.py:*)",
     "Bash(python3 qa/qa_cli.py:*)",
+    "Bash(mkdir -p qa/*)",  # not "qa/:*": a ":*" only matches after a space, so that rule never matched a path
+    "mcp__playwright",
+]
+# Runs any JavaScript in the MCP server's Node process ("RCE-equivalent" in its own description).
+CLAUDE_DENY = ["mcp__playwright__browser_run_code_unsafe"]
+# Rules that earlier versions installed, too broad or never matching; install-claude-settings takes them out again.
+RETIRED_ALLOW = {
+    "Edit(qa/**)",
+    "Write(qa/**)",
     "Bash(mkdir -p qa/:*)",
     "Bash(cp -r .claude/skills/security-audit qa/security/:*)",
     "Bash(node qa/security/:*)",
     "Bash(npx -y skills add https://github.com/cloudflare/security-audit-skill:*)",
-    "mcp__playwright",
-]
+}
 STEP_NUM_RE = re.compile(r"^\d+[\.\)]\s*")
 
 
@@ -708,7 +719,7 @@ def cmd_manual_sections(args: argparse.Namespace) -> None:
             chapter = fpath.stem.replace("-", " ")
             if args.chapter and args.chapter.lower() not in chapter.lower():
                 continue
-            rel = fpath.relative_to(base.parent if base.is_file() else REPO_ROOT).as_posix() if provider == "local" else fpath.name
+            rel = fpath.relative_to(REPO_ROOT).as_posix() if provider == "local" else fpath.name
             all_sections.extend(split_markdown_into_leaf_sections(chapter, rel, idx, fpath.read_text(encoding="utf-8")))
     elif provider == "azure-wiki":
         wiki = cfg["manual"]["azure_wiki_name"]
@@ -748,11 +759,20 @@ def path_inside(base: Path, rel: str) -> Path:
     return target
 
 
+def local_manual_page(cfg: dict[str, Any], page: str) -> Path:
+    """A page of the local manual, and no other file: manual-update must not write to CLAUDE.md or qa/qa_cli.py."""
+    target = path_inside(REPO_ROOT, page)
+    manual = (REPO_ROOT / cfg["manual"]["local_path"]).resolve()
+    if target != manual and not (target.is_relative_to(manual) and target.suffix.lower() == ".md"):
+        raise RuntimeError(f"Not a Markdown page of the manual ({cfg['manual']['local_path']}): {page}")
+    return target
+
+
 def cmd_manual_read(args: argparse.Namespace) -> None:
     cfg = load_config()
     provider = cfg["manual"]["provider"]
     if provider == "local":
-        target = path_inside(REPO_ROOT, args.page)
+        target = local_manual_page(cfg, args.page)
         print(target.read_text(encoding="utf-8"))
     elif provider == "github-wiki":
         wiki_dir = ensure_github_wiki_clone(cfg)
@@ -798,7 +818,7 @@ def cmd_manual_update(args: argparse.Namespace) -> None:
             target = path_inside(wiki_dir, fname)
             assets_dir = wiki_dir / "assets"
         else:
-            target = path_inside(REPO_ROOT, args.page)
+            target = local_manual_page(cfg, args.page)
             assets_dir = target.parent / "assets"
 
         current = target.read_text(encoding="utf-8") if target.exists() else f"# {args.page}\n"
@@ -1425,6 +1445,15 @@ def map_vuln_severity(sev_str: str) -> tuple[str, int]:
     return "3 - Medium", 2
 
 
+def cmd_audit_init(_args: argparse.Namespace) -> None:
+    """Create the audit folder with its own copy of the security-audit skill (Claude Code never pre-approves `cp -r`)."""
+    ts = dt.datetime.now().strftime("%Y-%m-%d_%H%M%S")
+    out = QA_DIR / "security" / ts
+    shutil.copytree(REPO_ROOT / ".claude" / "skills" / "security-audit", out / "skill")
+    (out / "results").mkdir()
+    print(json.dumps({"ts": ts, "out": f"qa/security/{ts}"}, indent=2))
+
+
 def cmd_vuln_report(args: argparse.Namespace) -> None:
     cfg = load_config()
     if args.findings_file:
@@ -1571,17 +1600,18 @@ def cmd_stack_ensure(args: argparse.Namespace) -> None:
 
 
 def cmd_install_claude_settings(_args: argparse.Namespace) -> None:
-    """Merge CLAUDE_ALLOW and the playwright MCP approval into .claude/settings.json (idempotent)."""
+    """Merge CLAUDE_ALLOW, CLAUDE_DENY and the playwright MCP approval into .claude/settings.json (idempotent)."""
     path = REPO_ROOT / ".claude" / "settings.json"
     data = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
     perms = data.setdefault("permissions", {})
-    perms["allow"] = list(dict.fromkeys([*perms.get("allow", []), *CLAUDE_ALLOW]))
+    perms["allow"] = list(dict.fromkeys([*(r for r in perms.get("allow", []) if r not in RETIRED_ALLOW), *CLAUDE_ALLOW]))
+    perms["deny"] = list(dict.fromkeys([*perms.get("deny", []), *CLAUDE_DENY]))
     servers = data.setdefault("enabledMcpjsonServers", [])
     if "playwright" not in servers:
         servers.append("playwright")
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8", newline="\n")
-    print(json.dumps({"settings": str(path), "allow": perms["allow"]}, indent=2))
+    print(json.dumps({"settings": str(path), "allow": perms["allow"], "deny": perms["deny"]}, indent=2))
 
 
 def cmd_role_ensure(args: argparse.Namespace) -> None:
@@ -1697,6 +1727,7 @@ def build_parser() -> argparse.ArgumentParser:
     pbr.add_argument("--iteration")
     pbr.add_argument("--dry-run", action="store_true")
 
+    sub.add_parser("audit-init", help="Create qa/security/<timestamp>/ with a pinned copy of the security-audit skill")
     pvr = sub.add_parser("vuln-report", help="Publish confirmed security vulnerabilities to tracker + local DB")
     pvr.add_argument("--findings-file")
     pvr.add_argument("--audit-dir")
@@ -1716,6 +1747,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub.add_parser("install-claude-settings", help="Pre-approve the tools the QA skills use in .claude/settings.json")
     sub.add_parser("claude-allow", help="Print the pre-approved tool rules, one per line (for --allowedTools)")
+    sub.add_parser("claude-deny", help="Print the forbidden tools, one per line (for --disallowedTools)")
     pre = sub.add_parser("role-ensure", help="Verify or provision role test account")
     pre.add_argument("--role", required=True)
     pre.add_argument("--account")
@@ -1740,11 +1772,13 @@ COMMANDS = {
     "manual-update": cmd_manual_update,
     "wiki-update": cmd_manual_update,
     "bug-report": cmd_bug_report,
+    "audit-init": cmd_audit_init,
     "vuln-report": cmd_vuln_report,
     "stack-ensure": cmd_stack_ensure,
     "role-ensure": cmd_role_ensure,
     "install-claude-settings": cmd_install_claude_settings,
     "claude-allow": lambda _args: print("\n".join(CLAUDE_ALLOW)),
+    "claude-deny": lambda _args: print("\n".join(CLAUDE_DENY)),
 }
 
 

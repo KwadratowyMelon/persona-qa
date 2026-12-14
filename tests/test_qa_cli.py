@@ -1,4 +1,6 @@
 """Regression checks for qa_cli.py. Run: python tests/test_qa_cli.py (no dependencies)."""
+import contextlib
+import io
 import json
 import os
 import shutil
@@ -110,16 +112,38 @@ def test_page_paths_cannot_escape() -> None:
         pass
 
 
+def test_manual_commands_only_touch_manual_pages() -> None:
+    root = use_tmp_repo()
+    (root / "docs").mkdir()
+    (root / "docs/guide.md").write_text("# Guide\nhello\n")
+    (root / "CLAUDE.md").write_text("rules")
+    q.CONFIG_FILE.write_text(json.dumps({"manual": {"local_path": "docs"}}))
+    for page in ("CLAUDE.md", "qa/qa_cli.py", "docs/x.py", "docs/../CLAUDE.md"):
+        try:
+            q.cmd_manual_update(q.build_parser().parse_args(["manual-update", "--page", page, "--title", "T", "--content", "c"]))
+            raise AssertionError(f"wrote to {page}")
+        except RuntimeError:
+            pass
+    q.CONFIG_FILE.write_text(json.dumps({"manual": {"local_path": "docs/guide.md"}}))  # the manual may be one file
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        q.cmd_manual_sections(SimpleNamespace(chapter=None))
+    page = json.loads(out.getvalue())["sections"][0]["doc_path"]
+    q.cmd_manual_update(q.build_parser().parse_args(["manual-update", "--page", page, "--title", "T", "--content", "c"]))
+    assert "Added by QA-AI" in (root / "docs/guide.md").read_text(encoding="utf-8")
+
+
 def test_claude_settings_merge_keeps_user_rules() -> None:
     root = use_tmp_repo()
     settings = root / ".claude/settings.json"
     settings.parent.mkdir()
-    settings.write_text(json.dumps({"permissions": {"allow": ["Bash(npm test)"]}, "model": "x"}))
+    settings.write_text(json.dumps({"permissions": {"allow": ["Bash(npm test)", "Edit(qa/**)"], "deny": ["Read(.env)"]}, "model": "x"}))
     q.cmd_install_claude_settings(None)
     q.cmd_install_claude_settings(None)  # idempotent
     data = json.loads(settings.read_text())
     assert data["model"] == "x"
-    assert data["permissions"]["allow"] == ["Bash(npm test)", *q.CLAUDE_ALLOW]
+    assert data["permissions"]["allow"] == ["Bash(npm test)", *q.CLAUDE_ALLOW], "the retired Edit(qa/**) must go, the user's rule must stay"
+    assert data["permissions"]["deny"] == ["Read(.env)", *q.CLAUDE_DENY]
     assert data["enabledMcpjsonServers"] == ["playwright"]
 
 
@@ -164,8 +188,6 @@ def test_http_ready_sees_a_vite_dev_server() -> None:
 
 
 def test_pick_creates_evidence_dir_and_blocked_runs_skip_cooldown() -> None:
-    import contextlib
-    import io
     use_tmp_repo()
     q.USECASES_DIR.mkdir()
     uc = {"id": "UC-1", "chapter": "C", "section_title": "S", "role": "r", "title": "T", "steps": ["a"], "expected_result": "e"}
@@ -255,6 +277,16 @@ def test_each_vulnerability_gets_its_own_issue() -> None:
     assert publish(sqli, same_file, other_file) == ["created"] * 3
     reworded = {**sqli, "title": "SQL injection in the order search field"}
     assert publish(sqli, reworded) == ["commented"] * 2
+
+
+def test_audit_init_copies_the_skill() -> None:
+    root = use_tmp_repo()
+    (root / ".claude/skills/security-audit").mkdir(parents=True)
+    (root / ".claude/skills/security-audit/advise.cjs").write_text("x")
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        q.cmd_audit_init(None)
+    assert (root / json.loads(out.getvalue())["out"] / "skill/advise.cjs").is_file()
 
 
 def test_piped_output_is_utf8() -> None:

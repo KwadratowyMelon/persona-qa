@@ -112,5 +112,7 @@ echo "[QA] Launching Claude Code: $PROMPT"
 # folder has been trusted interactively once, which a fresh checkout or worktree never has.
 ALLOWED=()
 while IFS= read -r rule; do ALLOWED+=("${rule%$'\r'}"); done < <("$PY_BIN" "$SCRIPT_DIR/qa_cli.py" claude-allow)
+DENIED=()
+while IFS= read -r rule; do DENIED+=("${rule%$'\r'}"); done < <("$PY_BIN" "$SCRIPT_DIR/qa_cli.py" claude-deny)
 # ${arr[@]+...}: macOS bash 3.2 treats an empty array as unbound under set -u.
-exec claude -p "$PROMPT" --allowedTools "${ALLOWED[@]}" --mcp-config "$REPO_ROOT/.mcp.json" --strict-mcp-config ${MODEL_ARGS[@]+"${MODEL_ARGS[@]}"}
+exec claude -p "$PROMPT" --allowedTools "${ALLOWED[@]}" --disallowedTools "${DENIED[@]}" --mcp-config "$REPO_ROOT/.mcp.json" --strict-mcp-config ${MODEL_ARGS[@]+"${MODEL_ARGS[@]}"}

@@ -54,12 +54,17 @@ const passthrough = process.argv.slice(2).filter((a) => a !== "--headed");
 const browser = detectBrowser() || "chromium";
 const testIdAttr = appCfg.test_id_attribute || "data-testid";
 const viewport = appCfg.viewport || "1600x1000";
+// The tools that take a `filename` write page-controlled text anywhere in the server's workspace, by default the
+// whole repo, e.g. a response body over qa/qa_cli.py. --ignore-roots makes this folder the workspace instead.
+const runsDir = path.join(__dirname, "local", "runs");
+fs.mkdirSync(runsDir, { recursive: true });
 
 // Pinned: @latest would run whatever was published most recently on every start.
 const mcpPkg = `@playwright/mcp@${process.env.QA_PLAYWRIGHT_MCP_VERSION || "0.0.87"}`;
 const mcpArgs = ["-y", mcpPkg];
 
-function npx(args, opts) {
+function npx(args, stdio) {
+  const opts = { stdio, cwd: runsDir };
   return isWin ? spawn("cmd.exe", ["/d", "/s", "/c", "npx", ...args], opts) : spawn("npx", args, opts);
 }
 if (passthrough.length > 0) {
@@ -74,12 +79,14 @@ if (passthrough.length > 0) {
     "--viewport-size", viewport,
     "--timeout-navigation", "180000",
     "--timeout-action", "15000",
-    "--output-dir", path.join("qa", "local", "playwright-mcp")
+    "--ignore-roots",
+    "--file-paths", "absolute",
+    "--output-dir", path.join(__dirname, "local", "playwright-mcp")
   );
 }
 
 function start() {
-  const child = npx(mcpArgs, { stdio: "inherit" });
+  const child = npx(mcpArgs, "inherit");
   for (const sig of ["SIGINT", "SIGTERM"]) {
     process.on(sig, () => {
       if (!child.killed) child.kill(sig);
@@ -94,7 +101,7 @@ function start() {
 if (browser === "chromium" && passthrough.length === 0) {
   // No system Chrome/Edge: make sure the Chromium matching the pinned MCP's Playwright is installed
   // (a no-op when it already is). Its output goes to stderr: stdout is the MCP protocol channel.
-  npx(["-y", "-p", mcpPkg, "playwright", "install", "chromium"], { stdio: ["ignore", 2, 2] }).on("exit", start);
+  npx(["-y", "-p", mcpPkg, "playwright", "install", "chromium"], ["ignore", 2, 2]).on("exit", start);
 } else {
   start();
 }

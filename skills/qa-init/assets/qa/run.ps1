@@ -150,7 +150,8 @@ Write-Host "[QA] Launching Claude Code: $Prompt" -ForegroundColor Green
 # .claude/settings.json go on the command line too: headless Claude ignores a project's allow rules until the
 # folder has been trusted interactively once, which a fresh checkout or worktree never has.
 $allowed = @(& python (Join-Path $PSScriptRoot "qa_cli.py") claude-allow)
-$claudeArgs = @("-p", $Prompt, "--allowedTools") + $allowed + @("--mcp-config", $McpConfig, "--strict-mcp-config")
+$denied = @(& python (Join-Path $PSScriptRoot "qa_cli.py") claude-deny)
+$claudeArgs = @("-p", $Prompt, "--allowedTools") + $allowed + @("--disallowedTools") + $denied + @("--mcp-config", $McpConfig, "--strict-mcp-config")
 if ($Model) { $claudeArgs += @("--model", $Model) }
 if ($ExtraArgs) { $claudeArgs += $ExtraArgs }
 
