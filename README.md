@@ -105,7 +105,7 @@ Starts your app/Docker stack if stopped, picks `N` (default `5`) use cases in **
 ```
 
 During every run, Schema 2 automatically:
-1. **Deduplicates & files bugs**: searches open issues/work-items by `uc:<ID>` tag and title similarity — comments with fresh reproduction evidence if already open, or opens a new bug with steps, actual vs. expected, and screenshots (uploaded as attachments on Azure DevOps; listed as local file paths on GitHub and local Markdown, since `gh` cannot upload images). Only issues carrying the first `tracker.default_labels` label (default `qa-ai`) are duplicate candidates, so QA-AI never comments on human-filed bugs.
+1. **Deduplicates & files bugs**: searches open issues/work-items by title similarity and `uc:<ID>` tag — comments with fresh reproduction evidence if already open, or opens a new bug with steps, actual vs. expected, and screenshots (uploaded as attachments on Azure DevOps; listed as local file paths on GitHub and local Markdown, since `gh` cannot upload images). Only issues carrying the first `tracker.default_labels` label (default `qa-ai`) are duplicate candidates, so QA-AI never comments on human-filed bugs. If the use case already has an open bug with another title, nothing is filed until the agent has decided whether it is the same defect.
 2. **Back-fills missing manual sections**: when it discovers a live UI feature not mentioned in the manual, it appends an `Added by QA-AI` block (with screenshot) directly to the matching manual/wiki page.
 3. **Updates `last_tested`**: writes run history to `qa/local/usecases.db` and refreshes `qa/local/STATUS.md`.
 

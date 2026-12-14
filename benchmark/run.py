@@ -1,6 +1,6 @@
 """Run /qa-test once against the demo app and save what it found.
 
-python benchmark/run.py [--bugs all|none|...] [--model ...] [--max-usd 8]
+python benchmark/run.py [--bugs all|none|...] [--id UC-ORD-002] [--model ...] [--max-usd 8]
 
 Uses your Claude subscription or API key. The agent works in a temporary project that has the manual, the use cases and
 Persona-QA, but not app.py or bugs.json. Compare the reported bugs with bugs.json by hand.
@@ -49,6 +49,7 @@ def rules(proj: Path, cmd: str) -> list[str]:
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--bugs", default="all")
+    ap.add_argument("--id", help="only this use case: a cheap check, not a benchmark result")
     ap.add_argument("--model", default="claude-sonnet-5-5")
     ap.add_argument("--port", type=int, default=8770)
     ap.add_argument("--max-usd", default="8")
@@ -60,7 +61,7 @@ def main() -> None:
     print(f"[benchmark] project: {proj}", flush=True)
     # The same call as qa/run.sh, but without your own Claude Code settings, plugins and hooks, so that runs compare.
     env = {k: v for k, v in os.environ.items() if not k.startswith(("CLAUDE", "ANTHROPIC")) or k == "ANTHROPIC_API_KEY"}
-    cmd = [shutil.which("claude.exe") or shutil.which("claude") or "claude", "-p", "/qa-test", "--allowedTools", *rules(proj, "claude-allow"),
+    cmd = [shutil.which("claude.exe") or shutil.which("claude") or "claude", "-p", "/qa-test" + (f" --id {args.id}" if args.id else ""), "--allowedTools", *rules(proj, "claude-allow"),
            "--disallowedTools", *rules(proj, "claude-deny"), "--mcp-config", ".mcp.json", "--strict-mcp-config", "--setting-sources", "project",
            "--model", args.model, "--output-format", "json", "--max-budget-usd", args.max_usd]
     res = subprocess.run(cmd, cwd=proj, env=env, capture_output=True, encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL)
@@ -74,7 +75,7 @@ def main() -> None:
     db.row_factory = sqlite3.Row
     diff = subprocess.run(["git", "diff", "-U0", "--", "docs/manual"], cwd=proj, capture_output=True, encoding="utf-8").stdout
     result = {
-        "date": datetime.date.today().isoformat(), "model": args.model, "planted": sorted(planted),
+        "date": datetime.date.today().isoformat(), "model": args.model, "planted": sorted(planted), "only": args.id,
         "cost_usd": round(out.get("total_cost_usd", 0), 2), "minutes": round(out.get("duration_ms", 0) / 60000, 1), "turns": out.get("num_turns"),
         "ended": out.get("subtype"), "denied_tools": [d.get("tool_name") for d in out.get("permission_denials", [])],
         "runs": [dict(r) for r in db.execute("SELECT uc_id, result, notes FROM test_runs ORDER BY run_id")],

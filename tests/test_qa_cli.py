@@ -223,16 +223,64 @@ def test_local_bug_steps_are_numbered_once() -> None:
     assert "1. a\n2. b" in md, md
 
 
-def test_reworded_bug_in_same_use_case_is_a_duplicate() -> None:
+def test_second_bug_of_a_use_case_is_asked_about_not_hidden_in_a_comment() -> None:
     root = use_tmp_repo()
-    kw = dict(steps=["s"], actual="a", expected="e", severity="3", priority=2, tags=["uc:UC-CART-001"], role=None, account=None,
-              uc_id="UC-CART-001", screenshots=[], system_info_extra="", iteration_override=None, dry_run=False)
-    cfg = q.load_config()
-    first = q.report_issue(cfg, title="Save button does nothing on the checkout form", marker_tag="uc:UC-CART-001", **kw)
-    again = q.report_issue(cfg, title="Checkout cannot be submitted once a coupon is added", marker_tag="uc:UC-CART-001", **kw)
-    assert again["action"] == "commented" and again["id"] == first["id"], again
-    other = q.report_issue(cfg, title="Invoice shows wrong currency", marker_tag="uc:UC-BILL-001", **{**kw, "tags": ["uc:UC-BILL-001"]})
-    assert other["action"] == "created", other
+
+    def report(title: str, uc: str = "UC-CART-001", **extra) -> tuple[int, dict]:
+        (root / "b.json").write_text(json.dumps({"title": title, "steps": ["s"], "actual": f"seen: {title}", "expected": "e", "uc_id": uc, **extra}))
+        out, code = io.StringIO(), 0
+        with contextlib.redirect_stdout(out):
+            try:
+                q.cmd_bug_report(q.build_parser().parse_args(["bug-report", "--json-file", str(root / "b.json")]))
+            except SystemExit as exc:
+                code = exc.code
+        return code, json.loads(out.getvalue())
+
+    def logged() -> int:
+        conn = q.open_db()
+        try:
+            return conn.execute("SELECT COUNT(*) FROM local_bugs").fetchone()[0]
+        finally:
+            conn.close()
+
+    wrong_total, reworded, other = "Total is wrong when a discount is entered", "Discounted orders cost too much", "Operator can approve an order"
+    assert report(wrong_total)[1]["id"] == "BUG-0001"
+    assert report(wrong_total)[1]["action"] == "commented"  # the same words: no need to ask
+    before = (root / "qa/bugs/BUG-0001.md").read_text()
+    code, res = report(other)
+    assert code == 2 and res["action"] == "undecided" and [b["id"] for b in res["open_bugs_of_this_use_case"]] == ["BUG-0001"], res
+    assert (root / "qa/bugs/BUG-0001.md").read_text() == before and logged() == 2, "something was filed without a decision"
+    assert report(other, same_as="new")[1]["id"] == "BUG-0002"
+    assert other not in (root / "qa/bugs/BUG-0001.md").read_text()
+    assert [b["id"] for b in report(reworded)[1]["open_bugs_of_this_use_case"]] == ["BUG-0001", "BUG-0002"]
+    assert report(reworded, same_as="BUG-0001")[1] == {"action": "commented", "provider": "local", "id": "BUG-0001", "url": str(root / "qa/bugs/BUG-0001.md")}
+    assert f"seen: {reworded}" in (root / "qa/bugs/BUG-0001.md").read_text()
+    assert report("Invoice shows wrong currency", uc="UC-BILL-001")[1]["id"] == "BUG-0003"  # another use case: nothing to ask
+    try:
+        report(reworded, same_as="BUG-0099")
+        raise AssertionError("commented on a bug that does not exist")
+    except RuntimeError:
+        pass
+
+
+def test_open_bugs_are_read_the_same_way_from_github_and_azure() -> None:
+    use_tmp_repo()
+    want = [{"id": "7", "title": "Old bug", "tags": ["qa-ai", "uc:uc-cart-001"]}]
+    real_run, real_ado = subprocess.run, q.ado_request
+    gh = [{"number": 7, "title": "Old bug", "url": "u", "labels": [{"name": "qa-ai"}, {"name": "uc:UC-CART-001"}]}]
+    q.subprocess.run = lambda cmd, **kw: SimpleNamespace(returncode=0, stdout=json.dumps(gh)) if cmd[:3] == ["gh", "issue", "list"] else real_run(cmd, **kw)
+    q.ado_request = lambda cfg, path, **kw: ({"workItems": [{"id": 7}]} if "wiql" in path else
+                                             {"value": [{"id": 7, "fields": {"System.Title": "Old bug", "System.Tags": "qa-ai; uc:UC-CART-001"}}]})
+    try:
+        for tracker in ({"provider": "github"}, {"provider": "azure-devops", "azure_org": "https://dev.azure.com/o/", "azure_project": "p"}):
+            q.CONFIG_FILE.write_text(json.dumps({"tracker": tracker}))
+            cfg = q.load_config()
+            assert [{k: i[k] for k in ("id", "title", "tags")} for i in q.open_qa_issues(cfg, "qa-ai")] == want, tracker
+            kw = dict(title="Another defect", steps=["s"], actual="a", expected="e", severity="3 - Medium", priority=2, tags=[], marker_tag="uc:UC-CART-001",
+                      role=None, account=None, uc_id="UC-CART-001", screenshots=[], system_info_extra="", iteration_override="1", dry_run=True)
+            assert [q.report_issue(cfg, **kw, same_as=s)["action"] for s in (None, "new", "#7")] == ["undecided", "would_create", "would_comment"], tracker
+    finally:
+        q.subprocess.run, q.ado_request = real_run, real_ado
 
 
 def test_git_bash_rewritten_wiki_page_is_restored() -> None:

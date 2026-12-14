@@ -48,6 +48,8 @@ For each picked use case:
      ```bash
      python qa/qa_cli.py bug-report --json-file qa/local/runs/<run_ts>/<UC-ID>-bug.json
      ```
+   - If it answers `undecided`, nothing was filed: the use case already has an open bug with another title. Decide whether yours is the same defect, add `"same_as": "<its id>"` or `"same_as": "new"` to the JSON file, and run the command again.
+   - File each defect separately. For a second one in the same use case, use `<UC-ID>-bug2.png` and `<UC-ID>-bug2.json`.
 5. **If you discover a working UI feature/shortcut NOT documented on that manual/wiki page:**
    - Capture a clean screenshot with `browser_take_screenshot` and `filename: "<run_ts>/<UC-ID>-feature.png"`.
    - Append a clear user-manual explanation marked `Added by QA-AI`:

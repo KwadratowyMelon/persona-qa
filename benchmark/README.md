@@ -5,6 +5,7 @@
 ```bash
 python benchmark/run.py               # all 8 bugs; uses your Claude subscription or API key
 python benchmark/run.py --bugs none   # a correct app: everything reported is a false alarm
+python benchmark/run.py --id UC-ORD-002   # one use case, a cheap check
 python tests/test_benchmark.py        # checks the app itself, free
 ```
 
@@ -29,7 +30,7 @@ One run so far, so this is a first look and not an average.
 
 It also found the `/` shortcut, which the manual leaves out on purpose, and documented it.
 
-**What went wrong:** the operator bug was first added as a comment to the discount bug, because both came up in the same use case and `bug-report` treats that as a duplicate. The agent noticed and filed it again as a separate bug.
+**What went wrong:** the operator bug was first added as a comment to the discount bug, because both came up in the same use case and `bug-report` treats that as a duplicate. The agent noticed and filed it again as a separate bug. This is fixed: `bug-report` now asks the agent instead of deciding for it. In a check of that use case, both bugs were filed separately, and a second run added comments to them instead of filing them again.
 
 ## Limits
 
