@@ -50,7 +50,8 @@ Optional arguments (`$ARGUMENTS`):
      --findings-file "$OUT/report/findings.json" \
      --audit-dir "$OUT"
    ```
-   `vuln-report` skips findings marked `refuted`, `not_security`, `false_positive`, or `primitive`, deduplicates against open issues/work-items, creates or comments with exact `file:line`, attacker path, impact, and smallest fix, and logs to `local_vulnerabilities` in `qa/local/usecases.db`.
+   `vuln-report` skips findings marked `refuted`, `not_security`, `false_positive`, or `primitive`, and lists `unclear` ones under `unclear_not_published` without filing them. It deduplicates against open issues/work-items, creates or comments with exact `file:line`, attacker path, impact, and smallest fix, and logs to `local_vulnerabilities` in `qa/local/usecases.db`.
+   On a public GitHub repository it refuses to publish. Then leave the findings in `$OUT`, do not file them any other way, and say so in the summary.
 
 4. **Output Summary:**
-   Print report paths, counts of candidates vs confirmed findings by severity, and links to created/updated tracker issues.
+   Print report paths, the `unclear` findings that a person should check, counts of candidates vs confirmed findings by severity, and links to created/updated tracker issues.

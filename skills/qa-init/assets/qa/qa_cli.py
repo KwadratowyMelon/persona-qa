@@ -82,6 +82,10 @@ STEP_NUM_RE = re.compile(r"^\d+[\.\)]\s*")
 # Configuration & Basic Helpers
 # ---------------------------------------------------------------------------
 
+def read_json(path: str | Path) -> Any:
+    return json.loads(Path(path).read_text(encoding="utf-8-sig"))  # -sig: Windows PowerShell 5.1 saves UTF-8 with a BOM
+
+
 def load_config() -> dict[str, Any]:
     defaults: dict[str, Any] = {
         "project_name": REPO_ROOT.name,
@@ -116,11 +120,11 @@ def load_config() -> dict[str, Any]:
             "default_labels": ["qa-ai"],
         },
         "testing": {"default_count": 5, "cooldown_days": 7},
-        "security_audit": {"exclude_paths": ["tests", "e2e", "__tests__"]},
+        "security_audit": {"exclude_paths": ["tests", "e2e", "__tests__"], "allow_public_issues": False},
     }
     if not CONFIG_FILE.exists():
         return defaults
-    raw = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
+    raw = read_json(CONFIG_FILE)
     for k, v in raw.items():
         if isinstance(v, dict) and isinstance(defaults.get(k), dict):
             defaults[k].update(v)
@@ -153,7 +157,7 @@ def git_out(*args: str, cwd: Path = REPO_ROOT) -> str:
 def load_roles() -> dict[str, Any]:
     if not ROLES_FILE.exists():
         return {"default_password": "changeme", "roles": []}
-    return json.loads(ROLES_FILE.read_text(encoding="utf-8"))
+    return read_json(ROLES_FILE)
 
 
 def roles_by_id() -> dict[str, dict[str, Any]]:
@@ -283,13 +287,18 @@ def load_all_jsonl() -> list[dict[str, Any]]:
     return [records[k] for k in sorted(records)]
 
 
-def write_chapter_jsonl(chapter: str, chapter_records: list[dict[str, Any]]) -> Path:
+def write_all_jsonl(records: list[dict[str, Any]]) -> None:
+    """Rewrite qa/usecases/ from all records. Chapters whose names give one slug ("Q&A", "Q / A") share a file."""
     USECASES_DIR.mkdir(parents=True, exist_ok=True)
-    path = USECASES_DIR / f"{slugify(chapter)}.jsonl"
-    sorted_recs = sorted(chapter_records, key=lambda r: (r.get("section_number", ""), r["id"]))
-    lines = [json.dumps(r, ensure_ascii=False) for r in sorted_recs]
-    path.write_text("\n".join(lines) + ("\n" if lines else ""), encoding="utf-8", newline="\n")
-    return path
+    by_file: dict[str, list[dict[str, Any]]] = {}
+    for r in records:
+        by_file.setdefault(f"{slugify(r['chapter'])}.jsonl", []).append(r)
+    for name, recs in by_file.items():
+        recs.sort(key=lambda r: (r["chapter"], r.get("section_number", ""), r["id"]))
+        (USECASES_DIR / name).write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in recs), encoding="utf-8", newline="\n")
+    for p in USECASES_DIR.glob("*.jsonl"):
+        if p.name not in by_file:
+            p.unlink()  # every record moved to another chapter; the old copies would win over the new ones on the next load
 
 
 def sync_db(conn: sqlite3.Connection | None = None) -> dict[str, int]:
@@ -436,12 +445,10 @@ def export_markdown() -> dict[str, Any]:
         "| --- | --- | --- | --- | --- |",
     ]
 
-    written_files = []
+    md_files: dict[str, list[str]] = {}
     for chapter in sorted(by_chapter):
         crecs = sorted(by_chapter[chapter], key=lambda x: (x.get("section_number", ""), x["id"]))
         slug = slugify(chapter)
-        md_file = USECASES_MD_DIR / f"{slug}.md"
-        written_files.append(md_file.name)
         doc_path = crecs[0].get("doc_path") or crecs[0].get("wiki_path") or chapter
         sections = sorted({(r.get("section_number", ""), r["section_title"]) for r in crecs})
         index_lines.append(f"| **{chapter}** | `{doc_path}` | {len(sections)} | {len(crecs)} | [{slug}.md](./{slug}.md) |")
@@ -484,7 +491,13 @@ def export_markdown() -> dict[str, Any]:
                     ch_lines.append(f"  {idx}. {STEP_NUM_RE.sub('', str(st).strip())}")
                 ch_lines.extend([f"- **Expected Result**: {r['expected_result']}", ""])
 
-        md_file.write_text("\n".join(ch_lines).rstrip() + "\n", encoding="utf-8", newline="\n")
+        md_files.setdefault(f"{slug}.md", []).append("\n".join(ch_lines).rstrip() + "\n")
+
+    for name, parts in md_files.items():
+        (USECASES_MD_DIR / name).write_text("\n".join(parts), encoding="utf-8", newline="\n")
+    for p in USECASES_MD_DIR.glob("*.md"):
+        if p.name not in md_files and p.read_text(encoding="utf-8", errors="replace").split("\n", 1)[0].endswith("— Persona QA Use Cases"):
+            p.unlink()  # our own export of a chapter that no longer exists
 
     index_lines.extend(["", "## Coverage by Role", "", "| Role ID | Role Title | Default Login | Use Cases |", "| --- | --- | --- | --- |"])
     rmap = roles_by_id()
@@ -492,7 +505,7 @@ def export_markdown() -> dict[str, Any]:
         ri = rmap.get(role_id, {})
         index_lines.append(f"| `{role_id}` | {ri.get('title', role_id)} | `{ri.get('test_account', '-')}` | {cnt} |")
     (USECASES_MD_DIR / "INDEX.md").write_text("\n".join(index_lines) + "\n", encoding="utf-8", newline="\n")
-    return {"chapters": len(by_chapter), "use_cases": len(records), "files": written_files}
+    return {"chapters": len(by_chapter), "use_cases": len(records), "files": list(md_files)}
 
 
 def row_to_dict(row: sqlite3.Row) -> dict[str, Any]:
@@ -1135,7 +1148,7 @@ def cmd_roles(args: argparse.Namespace) -> None:
 
 
 def cmd_upsert_uc(args: argparse.Namespace) -> None:
-    raw = (Path(args.file).read_text(encoding="utf-8") if args.file else sys.stdin.read()).strip()
+    raw = (Path(args.file).read_text(encoding="utf-8-sig") if args.file else sys.stdin.read()).strip()
     if not raw:
         raise RuntimeError("No input provided to upsert-uc")
     if raw.startswith("["):
@@ -1178,12 +1191,7 @@ def cmd_upsert_uc(args: argparse.Namespace) -> None:
             "updated_at": ts,
         }
 
-    by_chapter: dict[str, list[dict[str, Any]]] = {}
-    for r in existing_all.values():
-        by_chapter.setdefault(r["chapter"], []).append(r)
-    for ch, crecs in by_chapter.items():
-        write_chapter_jsonl(ch, crecs)
-
+    write_all_jsonl(list(existing_all.values()))
     print(json.dumps({"upserted": len(incoming), "db": sync_db(), "md": export_markdown()}, indent=2))
 
 
@@ -1258,7 +1266,7 @@ def cmd_query(args: argparse.Namespace) -> None:
 def cmd_sql(args: argparse.Namespace) -> None:
     sync_db()
     # Opened read-only: a keyword check let "WITH x AS (SELECT 1) DELETE ..." through.
-    conn = sqlite3.connect(f"file:{DB_PATH.as_posix()}?mode=ro", uri=True)
+    conn = sqlite3.connect(f"{DB_PATH.as_uri()}?mode=ro", uri=True)  # as_uri escapes a "#" or "%" in the path
     conn.row_factory = sqlite3.Row
     try:
         rows = [dict(r) for r in conn.execute(args.query.strip()).fetchall()]
@@ -1389,7 +1397,7 @@ def cmd_record_run(args: argparse.Namespace) -> None:
 
 def cmd_bug_report(args: argparse.Namespace) -> None:
     cfg = load_config()
-    payload = json.loads(Path(args.json_file).read_text(encoding="utf-8")) if args.json_file else {}
+    payload = read_json(args.json_file) if args.json_file else {}
     title = args.title or payload.get("title")
     steps = args.step or payload.get("steps") or []
     if isinstance(steps, str):
@@ -1454,17 +1462,32 @@ def cmd_audit_init(_args: argparse.Namespace) -> None:
     print(json.dumps({"ts": ts, "out": f"qa/security/{ts}"}, indent=2))
 
 
+def github_visibility(cfg: dict[str, Any]) -> str:
+    """PUBLIC, PRIVATE or INTERNAL; "" when gh cannot tell."""
+    repo = [cfg["tracker"]["github_repo"]] if cfg["tracker"].get("github_repo") else []
+    res = subprocess.run(["gh", "repo", "view", *repo, "--json", "visibility", "--jq", ".visibility"], cwd=REPO_ROOT, capture_output=True, text=True, encoding="utf-8", errors="replace")
+    return res.stdout.strip().upper() if res.returncode == 0 else ""
+
+
 def cmd_vuln_report(args: argparse.Namespace) -> None:
     cfg = load_config()
+    if cfg["tracker"]["provider"] == "github" and not args.dry_run and not cfg["security_audit"].get("allow_public_issues"):
+        visibility = github_visibility(cfg)
+        if visibility not in ("PRIVATE", "INTERNAL"):
+            raise RuntimeError(
+                f"Nothing was published: the GitHub repository is {visibility.lower() or 'of unknown visibility'}, and an issue would tell everyone how to "
+                f"attack the app. The findings stay in {args.audit_dir or 'qa/security'}; do not file them another way. To publish them "
+                "anyway, set security_audit.allow_public_issues to true in qa/qa.config.json."
+            )
     if args.findings_file:
-        raw = json.loads(Path(args.findings_file).read_text(encoding="utf-8"))
+        raw = read_json(args.findings_file)
         findings = raw if isinstance(raw, list) else (raw.get("findings") or raw.get("vulnerabilities") or [raw])
     else:
         if not args.title:
             raise RuntimeError("Provide --findings-file or --title.")
         findings = [{"title": args.title, "severity": args.severity, "category": args.category, "file": args.file_path or "", "line": args.lines or "", "summary": args.summary or "", "fix": args.remediation or ""}]
 
-    results = []
+    results, unclear = [], []
     conn = open_db()
     for f in findings:
         check_obj = f.get("check") or f.get("secondCheck") or f.get("second_check") or {}
@@ -1481,6 +1504,9 @@ def cmd_vuln_report(args: argparse.Namespace) -> None:
         fpath = f.get("file") or f.get("file_path") or f.get("location") or ""
         lines = str(f.get("lines") or f.get("line_range") or f.get("line") or "")
         loc = f"{fpath}:{lines}" if (fpath and lines) else (fpath or "repository")
+        if "unclear" in (status_val, check_verdict) or status_val == "needs_validation":
+            unclear.append({"title": title, "location": loc, "severity": sev_raw})  # not confirmed: for a person to decide
+            continue
         # Hashed, not cut to the tracker's label length: a long path left no room for the category and the title, so
         # every finding in one file got the same key and only the first was filed.
         fkey = "sec:" + "-".join(hashlib.sha256(s.lower().encode("utf-8")).hexdigest()[:8] for s in (str(fpath), f"{cat}\n{title}"))
@@ -1517,7 +1543,7 @@ def cmd_vuln_report(args: argparse.Namespace) -> None:
             conn.commit()
         results.append({"title": title, "location": loc, **res})
     conn.close()
-    print(json.dumps({"published_count": len(results), "results": results}, indent=2, ensure_ascii=False))
+    print(json.dumps({"published_count": len(results), "results": results, "unclear_not_published": unclear}, indent=2, ensure_ascii=False))
 
 
 def http_ready(url: str, timeout: float = 5.0) -> bool:
@@ -1585,24 +1611,35 @@ def cmd_stack_ensure(args: argparse.Namespace) -> None:
     if app.get("auto_start_docker", True) and not warming_up:
         ensure_docker_daemon()
     start_cmd = app.get("reset_command") if args.reset_db and app.get("reset_command") else app.get("start_command", "")
-    if start_cmd and not warming_up:
-        res = subprocess.run(start_cmd, cwd=REPO_ROOT, shell=True, capture_output=True, text=True, encoding="utf-8", errors="replace")
-        if res.returncode != 0:
-            raise RuntimeError(f"App start command failed: {res.stderr}")
     timeout = args.timeout or int(app.get("startup_timeout_sec", 300))
+    log_path = LOCAL_DIR / "stack.log"
+    proc = None
+    if start_cmd and not warming_up:
+        # In the background: a dev server ("npm run dev") never exits, so waiting for it hung the run for good.
+        LOCAL_DIR.mkdir(parents=True, exist_ok=True)
+        with log_path.open("wb") as log:
+            proc = subprocess.Popen(start_cmd, cwd=REPO_ROOT, shell=True, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
+                                    start_new_session=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    running = proc is not None
     deadline = time.time() + timeout
     while time.time() < deadline:
-        if all(http_ready(u) for u in urls):
+        if running and proc.poll() is not None:
+            if proc.returncode != 0:
+                raise RuntimeError(f"App start command failed (exit {proc.returncode}): {log_path.read_text(encoding='utf-8', errors='replace')[-2000:]}")
+            running, deadline = False, time.time() + timeout  # `docker compose up -d` is done; now the app gets its time to warm up
+        # A reset has to finish first: until then the old stack still answers.
+        if not (running and args.reset_db) and all(http_ready(u) for u in urls):
             print(json.dumps({"status": "ready", "urls": urls, "elapsed_sec": round(time.time() - t0, 1)}, indent=2))
             return
-        time.sleep(3)
-    raise RuntimeError(f"App healthchecks {urls} did not become ready within {timeout}s.")
+        time.sleep(1)
+    still = f" `{start_cmd}` is still running (pid {proc.pid}, output in {log_path}); raise app.startup_timeout_sec if it needs longer." if running else ""
+    raise RuntimeError(f"App healthchecks {urls} did not become ready within {timeout}s.{still}")
 
 
 def cmd_install_claude_settings(_args: argparse.Namespace) -> None:
-    """Merge CLAUDE_ALLOW, CLAUDE_DENY and the playwright MCP approval into .claude/settings.json (idempotent)."""
+    """Merge CLAUDE_ALLOW, CLAUDE_DENY and the playwright MCP server into .claude/settings.json and .mcp.json (idempotent)."""
     path = REPO_ROOT / ".claude" / "settings.json"
-    data = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    data = read_json(path) if path.exists() else {}
     perms = data.setdefault("permissions", {})
     perms["allow"] = list(dict.fromkeys([*(r for r in perms.get("allow", []) if r not in RETIRED_ALLOW), *CLAUDE_ALLOW]))
     perms["deny"] = list(dict.fromkeys([*perms.get("deny", []), *CLAUDE_DENY]))
@@ -1611,6 +1648,16 @@ def cmd_install_claude_settings(_args: argparse.Namespace) -> None:
         servers.append("playwright")
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8", newline="\n")
+
+    mcp_path = REPO_ROOT / ".mcp.json"
+    mcp = read_json(mcp_path) if mcp_path.exists() else {}
+    ours = {"command": "node", "args": ["qa/mcp-playwright.cjs"]}
+    server = mcp.setdefault("mcpServers", {}).setdefault("playwright", ours)
+    if server is ours:
+        mcp_path.write_text(json.dumps(mcp, indent=2, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
+    elif not any(str(a).endswith("mcp-playwright.cjs") for a in server.get("args", [])):
+        print("[QA] WARNING: .mcp.json has its own 'playwright' server, so QA runs use that one, without the limits set in "
+              "qa/mcp-playwright.cjs. Rename it to let Persona-QA add its own.", file=sys.stderr)
     print(json.dumps({"settings": str(path), "allow": perms["allow"], "deny": perms["deny"]}, indent=2))
 
 

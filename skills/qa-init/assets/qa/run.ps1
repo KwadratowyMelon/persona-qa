@@ -18,8 +18,8 @@ param(
     [ValidateSet("generate", "test", "audit", "query", "sql", "stats", "roles", "setup")]
     [string]$Mode = "test",
 
-    [int]$Count = 5,
-    [int]$Days = 7,
+    [int]$Count,
+    [int]$Days,
     [string]$Role = "",
     [string]$Chapter = "",
     [string]$Section = "",
@@ -114,11 +114,14 @@ if ($Mode -eq "setup") {
 
 $McpConfig = Join-Path $RepoRoot ".mcp.json"
 $Prompt = ""
+# No double quotes in the prompt: Windows PowerShell 5.1 does not escape them for a native command, so
+# --chapter "Order Management" reached claude as two separate arguments.
+function Quote([string]$Text) { "'" + $Text.Replace('"', "'") + "'" }
 
 switch ($Mode) {
     "generate" {
         $argsList = @()
-        if ($Chapter) { $argsList += "--chapter `"$Chapter`"" }
+        if ($Chapter) { $argsList += "--chapter $(Quote $Chapter)" }
         if ($PerSection -gt 0) { $argsList += "--per-section $PerSection" }
         $Prompt = ("/qa-generate " + ($argsList -join " ")).Trim()
     }
@@ -129,14 +132,17 @@ switch ($Mode) {
         if ($LASTEXITCODE -ne 0) { throw "Failed to start application stack." }
         if ($Headed) { $env:QA_HEADED = "1" }
 
-        $argsList = @("--count $Count", "--days $Days")
+        # Left out unless given, so testing.default_count and testing.cooldown_days in qa.config.json apply.
+        $argsList = @()
+        if ($PSBoundParameters.ContainsKey("Count")) { $argsList += "--count $Count" }
+        if ($PSBoundParameters.ContainsKey("Days"))  { $argsList += "--days $Days" }
         if ($Role)     { $argsList += "--role $Role" }
-        if ($Chapter)  { $argsList += "--chapter `"$Chapter`"" }
-        if ($Section)  { $argsList += "--section `"$Section`"" }
+        if ($Chapter)  { $argsList += "--chapter $(Quote $Chapter)" }
+        if ($Section)  { $argsList += "--section $(Quote $Section)" }
         if ($Id)       { $argsList += "--id $Id" }
         if ($Type)     { $argsList += "--type $Type" }
         if ($Priority) { $argsList += "--priority $Priority" }
-        if ($Search)   { $argsList += "--search `"$Search`"" }
+        if ($Search)   { $argsList += "--search $(Quote $Search)" }
         $Prompt = ("/qa-test " + ($argsList -join " ")).Trim()
     }
     "audit" {

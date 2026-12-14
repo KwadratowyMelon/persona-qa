@@ -15,7 +15,7 @@ Run **100% autonomously end-to-end without pausing for user confirmation**.
 
 Optional arguments (`$ARGUMENTS`):
 - `--count <N>` (default from `qa.config.json`, usually `5`) — number of random use cases to run
-- `--days <D>` (default `7`) — skip use cases tested locally within the last `D` days (`--days 0` disables cooldown)
+- `--days <D>` (default from `qa.config.json`, usually `7`) — skip use cases tested locally within the last `D` days (`--days 0` disables cooldown)
 - `--role <role_id>` / `--chapter "<name>"` / `--section "<name>"` / `--type <type>` / `--priority <P1|P2|P3>` / `--search "<query>"`
 - `--id <UC-ID>` — run specific use case(s) directly
 
@@ -29,9 +29,9 @@ Read `qa/qa.config.json` and `qa/project-context.md` for login selectors, seed d
 
 ### 2. Pick random eligible use cases
 ```bash
-python qa/qa_cli.py pick --count 5 --days 7
+python qa/qa_cli.py pick
 ```
-(Forward any filters from `$ARGUMENTS`.)
+Forward `--count`, `--days` and any filters from `$ARGUMENTS`, and only those: `pick` reads the defaults from `qa/qa.config.json`.
 The output has `run_ts` and `evidence_dir`; `pick` has already created that folder. Use that `<run_ts>` below.
 
 ### 3. Execute each picked use case in Playwright MCP

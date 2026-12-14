@@ -111,7 +111,7 @@ During every run, Schema 2 automatically:
 
 ### 3. Schema 3 — Source-Code Security Audit (`/qa-audit`)
 
-Wraps [Cloudflare's `security-audit` skill](https://github.com/cloudflare/security-audit-skill) (unit review, adversarial second-check false-positive filter, cross-unit pass, SARIF export) and publishes confirmed vulnerabilities to your tracker:
+Wraps [Cloudflare's `security-audit` skill](https://github.com/cloudflare/security-audit-skill) (unit review, adversarial second-check false-positive filter, cross-unit pass, SARIF export) and publishes confirmed vulnerabilities to your tracker. Findings the second check left `unclear` are only listed for you to decide. On a public GitHub repository nothing is filed unless you allow it, because an issue would describe the attack to everyone:
 
 ```bash
 ./qa/run.sh audit
@@ -154,9 +154,11 @@ Pluggable providers for **any** stack:
 | `manual.provider` | `"local"` · `"github-wiki"` · `"azure-wiki"` | Where Schema 1 reads docs and Schema 2 appends `Added by QA-AI` notes |
 | `tracker.provider` | `"github"` · `"azure-devops"` · `"local"` | Where Schema 2 & Schema 3 deduplicate and publish bugs/vulnerabilities |
 | `app.base_url` | e.g. `"http://localhost:3000"` | Target web application URL |
-| `app.start_command` | e.g. `"docker compose up -d"` | Executed automatically by `stack-ensure` when healthchecks are down |
+| `app.start_command` | e.g. `"docker compose up -d"` · `"npm run dev"` | Run in the background by `stack-ensure` when healthchecks are down (output: `qa/local/stack.log`) |
+| `app.startup_timeout_sec` | Default `300` | How long `start_command` may take, and then how long the app may take to answer. Raise it if the first image build is slow |
 | `app.test_id_attribute` | `"data-testid"` · `"data-test"` · `"data-cy"` | Forwarded automatically to `@playwright/mcp` |
 | `testing.cooldown_days` | Default `7` | Days before a recently tested use case re-enters the random pool |
+| `security_audit.allow_public_issues` | Default `false` | `vuln-report` refuses to file vulnerabilities as issues of a public GitHub repository unless this is `true` |
 
 ---
 

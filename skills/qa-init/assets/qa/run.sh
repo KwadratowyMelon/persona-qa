@@ -54,7 +54,7 @@ install_cli() {  # <cmd> <brew formula> <winget id>
   command -v "$1" >/dev/null 2>&1 || { echo "[QA] ERROR: could not install $1; install it manually." >&2; exit 1; }
 }
 
-PROVIDERS="$("$PY_BIN" -c 'import json,sys; c=json.load(open(sys.argv[1])); print(c.get("tracker",{}).get("provider","local"), c.get("manual",{}).get("provider","local"))' "$SCRIPT_DIR/qa.config.json" 2>/dev/null || echo "local local")"
+PROVIDERS="$("$PY_BIN" -c 'import json,sys; c=json.load(open(sys.argv[1], encoding="utf-8-sig")); print(c.get("tracker",{}).get("provider","local"), c.get("manual",{}).get("provider","local"))' "$SCRIPT_DIR/qa.config.json" 2>/dev/null || echo "local local")"
 if [[ " $PROVIDERS " == *" github "* || " $PROVIDERS " == *" github-wiki "* ]]; then
   install_cli gh gh GitHub.cli
   gh auth status >/dev/null 2>&1 || gh auth login
@@ -97,15 +97,15 @@ if [[ "$MODE" == "test" ]]; then
   fi
 fi
 
-FORWARD_STR="${FORWARD_ARGS[*]:-}"
 case "$MODE" in
-  generate) PROMPT="/qa-generate ${FORWARD_STR}" ;;
-  test)     PROMPT="/qa-test ${FORWARD_STR}" ;;
-  audit)    PROMPT="/qa-audit ${FORWARD_STR}" ;;
+  generate|test|audit) PROMPT="/qa-$MODE" ;;
   *)        echo "Usage: $0 {generate|test|audit|query|sql|stats|roles|setup} [--headed] [--reset-db] [args...]"; exit 1 ;;
 esac
 
-PROMPT="$(echo "$PROMPT" | sed 's/[[:space:]]*$//')"
+for a in ${FORWARD_ARGS[@]+"${FORWARD_ARGS[@]}"}; do
+  [[ "$a" == *[[:space:]]* ]] && a="'$a'"
+  PROMPT+=" $a"
+done
 echo "[QA] Launching Claude Code: $PROMPT"
 # No --dangerously-skip-permissions: the agent reads wiki/manual text others can edit. The same rules as in
 # .claude/settings.json go on the command line too: headless Claude ignores a project's allow rules until the
@@ -114,5 +114,7 @@ ALLOWED=()
 while IFS= read -r rule; do ALLOWED+=("${rule%$'\r'}"); done < <("$PY_BIN" "$SCRIPT_DIR/qa_cli.py" claude-allow)
 DENIED=()
 while IFS= read -r rule; do DENIED+=("${rule%$'\r'}"); done < <("$PY_BIN" "$SCRIPT_DIR/qa_cli.py" claude-deny)
+# Git Bash would rewrite a leading "/qa-test" into "C:/Program Files/Git/qa-test", which is no slash command.
+export MSYS2_ARG_CONV_EXCL="/qa-"
 # ${arr[@]+...}: macOS bash 3.2 treats an empty array as unbound under set -u.
 exec claude -p "$PROMPT" --allowedTools "${ALLOWED[@]}" --disallowedTools "${DENIED[@]}" --mcp-config "$REPO_ROOT/.mcp.json" --strict-mcp-config ${MODEL_ARGS[@]+"${MODEL_ARGS[@]}"}

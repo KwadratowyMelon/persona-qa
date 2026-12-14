@@ -16,7 +16,7 @@ function loadAppConfig() {
   const cfgPath = path.join(__dirname, "qa.config.json");
   if (!fs.existsSync(cfgPath)) return {};
   try {
-    return JSON.parse(fs.readFileSync(cfgPath, "utf8")).app || {};
+    return JSON.parse(fs.readFileSync(cfgPath, "utf8").replace(/^\uFEFF/, "")).app || {};
   } catch {
     return {};
   }

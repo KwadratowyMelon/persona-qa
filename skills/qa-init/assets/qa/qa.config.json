@@ -45,6 +45,7 @@
       "tests",
       "e2e",
       "__tests__"
-    ]
+    ],
+    "allow_public_issues": false
   }
 }

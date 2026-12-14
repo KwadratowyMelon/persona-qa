@@ -1,13 +1,17 @@
 """Regression checks for qa_cli.py. Run: python tests/test_qa_cli.py (no dependencies)."""
 import contextlib
+import http.server
 import io
 import json
 import os
 import shutil
+import socket
 import sqlite3
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -16,7 +20,7 @@ import qa_cli as q  # noqa: E402
 
 
 def use_tmp_repo() -> Path:
-    root = Path(tempfile.mkdtemp())
+    root = Path(tempfile.mkdtemp(prefix="C# app "))  # a space and a "#": both have broken something before
     (root / "qa").mkdir()
     q.REPO_ROOT, q.QA_DIR = root, root / "qa"
     q.CONFIG_FILE, q.ROLES_FILE = q.QA_DIR / "qa.config.json", q.QA_DIR / "roles.json"
@@ -67,8 +71,8 @@ def test_sql_is_really_read_only() -> None:
     try:
         q.cmd_sql(SimpleNamespace(query="WITH x AS (SELECT 1) DELETE FROM test_runs", format="json"))
         raise AssertionError("write was allowed")
-    except sqlite3.OperationalError:
-        pass
+    except sqlite3.OperationalError as exc:
+        assert "readonly" in str(exc), exc  # not "no such table": a "#" in the path made sqlite open another, empty file
     assert sqlite3.connect(q.DB_PATH).execute("SELECT COUNT(*) FROM test_runs").fetchone()[0] == 1
 
 
@@ -148,7 +152,6 @@ def test_claude_settings_merge_keeps_user_rules() -> None:
 
 
 def test_stack_ensure_waits_instead_of_starting_a_second_stack() -> None:
-    import socket
     srv = socket.socket()
     srv.bind(("127.0.0.1", 0))
     srv.listen()  # accepts connections but never answers HTTP, like a backend still warming up
@@ -168,9 +171,6 @@ def test_stack_ensure_waits_instead_of_starting_a_second_stack() -> None:
 
 
 def test_http_ready_sees_a_vite_dev_server() -> None:
-    import http.server
-    import threading
-
     class Vite(http.server.BaseHTTPRequestHandler):
         def do_GET(self) -> None:  # Vite only falls back to index.html for HTML requests
             self.send_response(200 if "text/html" in self.headers.get("Accept", "") else 404)
@@ -287,6 +287,145 @@ def test_audit_init_copies_the_skill() -> None:
     with contextlib.redirect_stdout(out):
         q.cmd_audit_init(None)
     assert (root / json.loads(out.getvalue())["out"] / "skill/advise.cjs").is_file()
+
+
+def test_unclear_findings_and_public_repos_are_not_published() -> None:
+    root = use_tmp_repo()
+    confirmed = {"title": "SQL injection", "file": "a.py", "check": {"verdict": "confirmed"}}
+    unclear = {"title": "Maybe open redirect", "file": "b.py", "check": {"verdict": "unclear"}}
+    (root / "f.json").write_text(json.dumps({"findings": [confirmed, unclear]}))
+    args = q.build_parser().parse_args(["vuln-report", "--findings-file", str(root / "f.json")])
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        q.cmd_vuln_report(args)
+    res = json.loads(out.getvalue())
+    assert [r["title"] for r in res["results"]] == ["SQL injection"]
+    assert [r["title"] for r in res["unclear_not_published"]] == ["Maybe open redirect"]
+
+    real_visibility, real_report = q.github_visibility, q.report_issue
+    filed: list[str] = []
+    q.report_issue = lambda cfg, **kw: filed.append(kw["title"]) or {"action": "created", "id": "1"}
+    try:
+        for visibility, allow, want in (("PUBLIC", False, 0), ("", False, 0), ("PRIVATE", False, 1), ("PUBLIC", True, 1)):
+            filed.clear()
+            q.github_visibility = lambda cfg: visibility
+            q.CONFIG_FILE.write_text(json.dumps({"tracker": {"provider": "github"}, "security_audit": {"allow_public_issues": allow}}))
+            try:
+                q.cmd_vuln_report(args)
+            except RuntimeError:
+                pass
+            assert len(filed) == want, (visibility, allow, filed)
+    finally:
+        q.github_visibility, q.report_issue = real_visibility, real_report
+
+
+def test_upsert_loses_no_use_case() -> None:
+    root = use_tmp_repo()
+
+    def upsert(*cases: tuple) -> None:
+        (root / "b.json").write_text(json.dumps([{"id": i, "chapter": c, "title": t, "section_title": "S", "role": "r", "steps": ["a"],
+                                                  "expected_result": "e"} for i, c, t in cases]))
+        q.cmd_upsert_uc(SimpleNamespace(file=str(root / "b.json")))
+
+    upsert(("UC-1", "Q&A", "one"), ("UC-2", "Q / A", "two"), ("UC-3", "注文", "three"), ("UC-4", "顧客", "four"))  # only two slugs
+    assert len(q.load_all_jsonl()) == 4
+    page = (q.USECASES_MD_DIR / "q-a.md").read_text(encoding="utf-8")
+    assert "`UC-1`" in page and "`UC-2`" in page
+    upsert(("UC-5", "Zebra", "old"))
+    (q.USECASES_MD_DIR / "mine.md").write_text("# My notes\n")
+    upsert(("UC-5", "Apple", "new"))  # moved: the copy left in zebra.jsonl was read last and won
+    assert {r["id"]: r["title"] for r in q.load_all_jsonl()}["UC-5"] == "new"
+    assert sorted(p.name for p in q.USECASES_MD_DIR.iterdir()) == ["INDEX.md", "apple.md", "mine.md", "q-a.md", "section.md"]
+
+
+def test_json_files_may_have_a_bom() -> None:
+    use_tmp_repo()
+    q.CONFIG_FILE.write_text(json.dumps({"project_name": "X"}), encoding="utf-8-sig")
+    assert q.load_config()["project_name"] == "X"
+
+
+def test_playwright_server_is_added_to_an_existing_mcp_json() -> None:
+    root = use_tmp_repo()
+    mcp = root / ".mcp.json"
+    mcp.write_text(json.dumps({"mcpServers": {"github": {"command": "x"}}}))
+    q.cmd_install_claude_settings(None)
+    servers = json.loads(mcp.read_text())["mcpServers"]
+    template = json.loads((Path(q.__file__).parents[1] / "mcp.json").read_text())["mcpServers"]
+    assert servers == {"github": {"command": "x"}, **template}
+    own = {"mcpServers": {"playwright": {"command": "mine"}}}
+    mcp.write_text(json.dumps(own))
+    q.cmd_install_claude_settings(None)
+    assert json.loads(mcp.read_text()) == own
+
+
+def test_stack_ensure_with_a_start_command_that_keeps_running() -> None:
+    root = use_tmp_repo()
+    (root / "dev.py").write_text(
+        "import http.server, os, sys, threading\n"
+        "threading.Timer(15, os._exit, [0]).start()\n"  # so the test leaves nothing behind
+        "http.server.HTTPServer(('127.0.0.1', int(sys.argv[1])), http.server.SimpleHTTPRequestHandler).serve_forever()\n")
+
+    def free_port() -> int:
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            return s.getsockname()[1]
+
+    def ensure(cmd: str, url_port: int, timeout: int, reset: bool = False) -> str:
+        q.CONFIG_FILE.write_text(json.dumps({"app": {"healthcheck_urls": [f"http://127.0.0.1:{url_port}/"], "auto_start_docker": False,
+                                                     "start_command": cmd, "reset_command": cmd}}))
+        try:
+            q.cmd_stack_ensure(SimpleNamespace(reset_db=reset, timeout=timeout))
+            return ""
+        except RuntimeError as exc:
+            return str(exc)
+
+    port, dead_port = free_port(), free_port()
+    assert ensure(f"python dev.py {port}", port, 10) == ""  # like `npm run dev`
+    start = time.time()
+    assert ensure('python -c "import time; time.sleep(3)"', port, 10, reset=True) == ""
+    assert time.time() - start >= 3, "the old stack's answer was taken for the reset one"
+    start = time.time()
+    assert "is still running" in ensure(f"python dev.py {free_port()}", dead_port, 2)
+    assert time.time() - start < 12
+    failed = ensure("python -c \"print('no such service'); raise SystemExit(3)\"", dead_port, 10)
+    assert "exit 3" in failed and "no such service" in failed, failed
+
+
+def test_launchers_pass_one_intact_prompt() -> None:
+    """run.sh and run.ps1 with a stub `claude`: the prompt stays one argument and starts with the slash command."""
+    root = use_tmp_repo()
+    shutil.copytree(Path(q.__file__).parent, root / "qa", dirs_exist_ok=True)
+    srv = http.server.HTTPServer(("127.0.0.1", 0), http.server.SimpleHTTPRequestHandler)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    q.CONFIG_FILE.write_text(json.dumps({"app": {"healthcheck_urls": [f"http://127.0.0.1:{srv.server_port}/"]}}))
+    stub = root / "stub"
+    stub.mkdir()
+    (stub / "argv.py").write_text("import json, sys\nprint('ARGV' + json.dumps(sys.argv[1:]))\n")
+    (stub / "claude").write_bytes(b'#!/bin/sh\nexec python "$(dirname "$0")/argv.py" "$@"\n')
+    (stub / "claude").chmod(0o755)
+    (stub / "claude.ps1").write_text('& python "$PSScriptRoot\\argv.py" @args\n')
+    env = {**os.environ, "PATH": f"{stub}{os.pathsep}{os.environ['PATH']}"}
+
+    def prompt(*cmd: str) -> str:
+        res = subprocess.run(cmd, capture_output=True, env=env, cwd=root, text=True, encoding="utf-8", errors="replace")
+        line = next((ln for ln in res.stdout.splitlines() if ln.startswith("ARGV")), None)
+        assert line, res.stdout + res.stderr
+        argv = json.loads(line[4:])
+        assert argv[0] == "-p" and argv[2] == "--allowedTools", argv
+        return argv[1]
+
+    bash = "bash"
+    if sys.platform == "win32":  # plain "bash" may be WSL
+        git_core = subprocess.run(["git", "--exec-path"], capture_output=True, text=True).stdout.strip()
+        bash = str(Path(git_core).parents[2] / "bin/bash.exe")
+    assert prompt(bash, "qa/run.sh", "generate", "--chapter", "Order Management", "--per-section", "6") == "/qa-generate --chapter 'Order Management' --per-section 6"
+    assert prompt(bash, "qa/run.sh", "test") == "/qa-test"
+    if sys.platform == "win32":
+        ps = ("powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "qa\\run.ps1")
+        assert prompt(*ps, "generate", "-Chapter", "Order Management") == "/qa-generate --chapter 'Order Management' --per-section 6"
+        assert prompt(*ps, "test") == "/qa-test"  # the counts come from the config unless given
+        assert prompt(*ps, "test", "-Count", "3", "-Search", "a b") == "/qa-test --count 3 --search 'a b'"
+    srv.shutdown()
 
 
 def test_piped_output_is_utf8() -> None:
