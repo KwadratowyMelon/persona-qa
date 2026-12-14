@@ -1,5 +1,7 @@
 # Persona-QA
 
+[![tests](https://github.com/KwadratowyMelon/persona-qa/actions/workflows/tests.yml/badge.svg)](https://github.com/KwadratowyMelon/persona-qa/actions/workflows/tests.yml)
+
 **Autonomous role-playing QA & source-code security audit harness for Claude Code.**
 
 Instead of brittle hard-coded E2E scripts that only test what developers remembered to assert, **Persona-QA** turns Claude Code into realistic human employees (operators, supervisors, planners, analysts, read-only wallboards, admins) who read your product manual, invent hundreds of persona-scoped use cases, click through your live web app via **Playwright MCP**, file deduplicated bugs, back-fill missing documentation when they discover undocumented UI features, and audit source code for vulnerabilities.
@@ -163,6 +165,8 @@ Pluggable providers for **any** stack:
 ```bash
 python tests/test_qa_cli.py   # stdlib-only regression checks for qa_cli.py
 ```
+
+CI runs them on Linux and Windows, and installs the harness into an empty project with each installer.
 
 The Playwright MCP version is pinned in `qa/mcp-playwright.cjs`. Set `QA_PLAYWRIGHT_MCP_VERSION` to try another one.
 

@@ -1,0 +1,40 @@
+name: tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        python: ["3.10", "3.14"]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python tests/test_qa_cli.py
+      - name: Install into an empty project, path with a space
+        run: |
+          ./install.sh "$RUNNER_TEMP/my app"
+          cd "$RUNNER_TEMP/my app"
+          ./qa/run.sh stats
+          node --check qa/mcp-playwright.cjs
+      - name: The same with Windows PowerShell 5.1
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          New-Item -ItemType Directory "$env:RUNNER_TEMP\my ps app" | Out-Null
+          .\install.ps1 -Target "$env:RUNNER_TEMP\my ps app"
+          & "$env:RUNNER_TEMP\my ps app\qa\run.ps1" stats
