@@ -248,14 +248,19 @@ def test_second_bug_of_a_use_case_is_asked_about_not_hidden_in_a_comment() -> No
     assert report(wrong_total)[1]["action"] == "commented"  # the same words: no need to ask
     before = (root / "qa/bugs/BUG-0001.md").read_text()
     code, res = report(other)
-    assert code == 2 and res["action"] == "undecided" and [b["id"] for b in res["open_bugs_of_this_use_case"]] == ["BUG-0001"], res
+    assert code == 2 and res["action"] == "undecided" and [b["id"] for b in res["similar_open_bugs"]] == ["BUG-0001"], res
     assert (root / "qa/bugs/BUG-0001.md").read_text() == before and logged() == 2, "something was filed without a decision"
     assert report(other, same_as="new")[1]["id"] == "BUG-0002"
     assert other not in (root / "qa/bugs/BUG-0001.md").read_text()
-    assert [b["id"] for b in report(reworded)[1]["open_bugs_of_this_use_case"]] == ["BUG-0001", "BUG-0002"]
+    assert [b["id"] for b in report(reworded)[1]["similar_open_bugs"]] == ["BUG-0001", "BUG-0002"]
     assert report(reworded, same_as="BUG-0001")[1] == {"action": "commented", "provider": "local", "id": "BUG-0001", "url": str(root / "qa/bugs/BUG-0001.md")}
     assert f"seen: {reworded}" in (root / "qa/bugs/BUG-0001.md").read_text()
-    assert report("Invoice shows wrong currency", uc="UC-BILL-001")[1]["id"] == "BUG-0003"  # another use case: nothing to ask
+    # one bug met in two use cases, titles from a benchmark run: ask, and only about the similar one
+    export, no_match = "Export CSV ignores the current filters and sorting and always exports all orders", "Export CSV with a filter that matches nothing returns all orders instead of an empty file"
+    assert report(export, uc="UC-CART-004")[1]["id"] == "BUG-0003"  # nothing similar and no other bug of this use case: no need to ask
+    code, res = report(no_match, uc="UC-CART-039")
+    assert code == 2 and [b["id"] for b in res["similar_open_bugs"]] == ["BUG-0003"], res
+    assert report(no_match, uc="UC-CART-039", same_as="BUG-0003")[1]["action"] == "commented"
     try:
         report(reworded, same_as="BUG-0099")
         raise AssertionError("commented on a bug that does not exist")
@@ -303,7 +308,7 @@ def test_git_bash_rewritten_wiki_page_is_restored() -> None:
 def test_bug_report_uses_severity_and_priority_from_the_json_file() -> None:
     root = use_tmp_repo()
     for sev, prio, want in (("1 - Critical", 1, ("1 - Critical", 1)), ("high", "P1", ("2 - High", 1)), (None, None, ("3 - Medium", 2))):
-        bug = {"title": f"Bug {sev}", "steps": ["s"], "actual": "a", "expected": "e", "severity": sev, "priority": prio}
+        bug = {"title": f"Bug {sev}", "steps": ["s"], "actual": "a", "expected": "e", "severity": sev, "priority": prio, "same_as": "new"}
         (root / "bug.json").write_text(json.dumps({k: v for k, v in bug.items() if v is not None}))
         q.cmd_bug_report(q.build_parser().parse_args(["bug-report", "--json-file", str(root / "bug.json")]))
         assert sqlite3.connect(q.DB_PATH).execute("SELECT severity, priority FROM local_bugs ORDER BY id DESC").fetchone() == want
@@ -320,7 +325,7 @@ def test_each_vulnerability_gets_its_own_issue() -> None:
         rows = sqlite3.connect(q.DB_PATH).execute("SELECT tracker_action FROM local_vulnerabilities ORDER BY id").fetchall()
         return [r[0] for r in rows][-len(findings):]
 
-    same_file = {"title": "Missing authorization on invoice delete", "category": "authorization", "file": path}
+    same_file = {"title": "Missing authorization in order search", "category": "authorization", "file": path}
     other_file = {**sqli, "file": path.replace("Billing", "Orders")}
     assert publish(sqli, same_file, other_file) == ["created"] * 3
     reworded = {**sqli, "title": "SQL injection in the order search field"}
