@@ -491,6 +491,66 @@ def test_piped_output_is_utf8() -> None:
     assert "krok 1 → krok 2 ✅" in res.stdout.decode("utf-8"), res.stderr
 
 
+def test_save_test_renders_quoted_steps_and_keeps_only_passing_tests() -> None:
+    root = use_tmp_repo()
+    q.USECASES_DIR.mkdir()
+    uc = {"id": "UC-RES-004", "chapter": "C", "section_title": "S", "role": "pm", "title": "All resources", "steps": ["a"],
+          "expected_result": "e"}
+    (q.USECASES_DIR / "c.jsonl").write_text(json.dumps(uc) + "\n")
+    spec_file = root / "qa" / "steps.json"
+    spec = {"uc_id": "UC-RES-004", "account": "production_manager", "start_path": "resources", "steps": [
+        {"do": "click", "target": {"testid": "batch-button-Columns"}},
+        {"do": "fill", "target": {"placeholder": "Search"}, "value": "x'); require('child_process').exec('calc'); ('"},
+        {"do": "expect_visible", "target": {"role": "cell", "name": "Tanker", "exact": True}},
+        {"do": "expect_url", "value": "/resources?x=1"},
+        {"do": "expect_text", "target": {"testid": "top-menu", "nth": -1}, "value": "Resources"},
+    ]}
+    spec_file.write_text(json.dumps(spec))
+    exit_code = {"v": 0}
+    q.CONFIG_FILE.write_text(json.dumps({"testing": {"generated_tests": {
+        "dir": "tests/qa-ai", "run_cwd": ".", "run_command": "python -c \"import sys; sys.exit(int(open('rc').read()))\"",
+        "imports": ["import { test, expect } from '@playwright/test';", "import { login } from '../e2e/utils';"],
+        "login": "await login(page, {path}, {username});"}}}))
+
+    def save() -> dict:
+        (root / "rc").write_text(str(exit_code["v"]))
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            q.cmd_save_test(SimpleNamespace(json_file=str(spec_file)))
+        return json.loads(buf.getvalue())
+
+    try:
+        save()
+        raise AssertionError("must refuse a use case without a passing run")
+    except RuntimeError:
+        pass
+    with contextlib.redirect_stdout(io.StringIO()):
+        q.cmd_record_run(SimpleNamespace(uc_id="UC-RES-004", result="pass", tested_at=None, account=None, duration=None,
+                                         notes="", screenshot=None, bug_id=None, doc_updated=None))
+    assert save()["status"] == "saved"
+    src = (root / "tests/qa-ai/uc-res-004.spec.js").read_text(encoding="utf-8")
+    assert 'await login(page, "resources", "production_manager");' in src
+    assert 'page.getByTestId("batch-button-Columns").click();' in src
+    assert 'page.getByRole("cell", {"name": "Tanker", "exact": true})' in src
+    assert '.fill("x\'); require(\'child_process\').exec(\'calc\'); (\'")' in src, "values stay inside one JS string"
+    assert "toHaveURL(new RegExp(" in src
+    assert 'page.getByTestId("top-menu").last()).toContainText("Resources")' in src
+
+    exit_code["v"] = 1  # a later failing draft must not replace the saved test
+    spec["steps"][0]["target"]["testid"] = "renamed"
+    spec_file.write_text(json.dumps(spec))
+    res = save()
+    assert res["status"] == "failed" and not (q.LOCAL_DIR / "rejected-tests").exists()
+    assert (root / "tests/qa-ai/uc-res-004.spec.js").read_text(encoding="utf-8") == src
+
+    for bad in ({"do": "eval", "value": "x"}, {"do": "click", "target": {"css": "#x"}}, {"do": "click", "target": {"role": "a)b"}}):
+        try:
+            q.render_step(bad)
+            raise AssertionError(f"accepted {bad}")
+        except RuntimeError:
+            pass
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):
