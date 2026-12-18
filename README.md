@@ -128,6 +128,7 @@ During every run, Schema 2 automatically:
 1. **Deduplicates & files bugs**: searches open issues/work-items by title similarity and `uc:<ID>` tag — comments with fresh reproduction evidence if already open, or opens a new bug with steps, actual vs. expected, and screenshots (uploaded as attachments on Azure DevOps; listed as local file paths on GitHub and local Markdown, since `gh` cannot upload images). Only issues carrying the first `tracker.default_labels` label (default `qa-ai`) are duplicate candidates, so QA-AI never comments on human-filed bugs. If a similar bug is already open, or another bug of the same use case, nothing is filed until the agent has decided whether it is the same defect.
 2. **Back-fills missing manual sections**: when it discovers a live UI feature not mentioned in the manual, it appends an `Added by QA-AI` block (with screenshot) directly to the matching manual/wiki page.
 3. **Updates `last_tested`**: writes run history to `qa/local/usecases.db` and refreshes `qa/local/STATUS.md`.
+4. **Saves a regression test for every pass** (when `testing.generated_tests.dir` is set): the agent describes the path it took as JSON steps, `qa_cli.py save-test` renders them into a Playwright test with fixed templates and runs it once, and keeps it only if it passes. The agent never writes the JavaScript itself, so it cannot plant code in a test it then runs. A later passing run of the same use case replaces the file, so move a test out of that folder before you edit it.
 
 ### 3. Schema 3 — Source-Code Security Audit (`/qa-audit`)
 
@@ -178,6 +179,7 @@ Pluggable providers for **any** stack:
 | `app.startup_timeout_sec` | Default `300` | How long `start_command` may take, and then how long the app may take to answer. Raise it if the first image build is slow |
 | `app.test_id_attribute` | `"data-testid"` · `"data-test"` · `"data-cy"` | Forwarded automatically to `@playwright/mcp` |
 | `testing.cooldown_days` | Default `7` | Days before a recently tested use case re-enters the random pool |
+| `testing.generated_tests` | `dir` (empty: off), `run_cwd`, `run_command`, `imports`, `login` | Where passing runs are saved as Playwright tests and how they are run. `login` is a JS line with `{path}` and `{username}`, e.g. `await login(page, {path}, {username});` from your own helper; without it a test starts at `{path}` signed out |
 | `security_audit.allow_public_issues` | Default `false` | `vuln-report` refuses to file vulnerabilities as issues of a public GitHub repository unless this is `true` |
 
 ---
