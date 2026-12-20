@@ -13,6 +13,8 @@ scenarios with preconditions, concrete steps and an observable expected result.
 - **Roles included.** Uses your `qa/roles.json`, or infers the roles from the docs and writes one.
 - **Plain files out.** `qa/usecases/<chapter>.jsonl` (machine-readable) and
   `qa/usecases_md/<chapter>.md` + `INDEX.md` (human-readable, reviewable in a PR).
+- **Imports into your test tool.** `--export testrail,xray,zephyr` adds ready CSV files for
+  TestRail, Xray (Jira) and Zephyr Scale, one step per row with the expected result on the last step.
 - **Compatible** with the `qa-test` skill from [persona-qa](https://github.com/KwadratowyMelon/persona-qa),
   which runs the cases in a browser.
 
@@ -22,6 +24,7 @@ scenarios with preconditions, concrete steps and an observable expected result.
 /qa-generate-standalone docs/manual
 /qa-generate-standalone manuals/admin-guide.pdf
 /qa-generate-standalone exports/confluence-space/
+/qa-generate-standalone docs/manual --export testrail,xray
 /qa-generate-standalone docs/manual --chapter "Invoices" --per-section 4
 ```
 
@@ -43,6 +46,8 @@ Output, in [`examples/qa/`](examples/qa/):
   >
   > **Expected**: only `v2.1.0` is rejected; the anchored regex does not match the other two.
 
+- CSV exports of the same 15 cases for [TestRail](examples/qa/export/testrail.csv),
+  [Xray](examples/qa/export/xray.csv) and [Zephyr Scale](examples/qa/export/zephyr.csv).
 - [`INDEX.md`](examples/qa/usecases_md/INDEX.md) with **questions the docs leave open**, e.g.
   *"Does a rule with empty allowed users also block the repository owner?"* and
   *"Does unblocking restore removed stars and collaborations?"*, each tied to a use case.
@@ -57,6 +62,8 @@ Output, in [`examples/qa/`](examples/qa/):
   `.pages`: export to PDF first.
 - Use cases are only as good as the docs: undocumented features get no cases, and the agent
   is told not to invent them. Review before relying on them.
+- CSV exports follow each tool's documented multi-row step layout, but were not imported into a
+  live TestRail/Jira instance; map the columns in the import wizard and try a few cases first.
 - Generates cases; it does not run them. Use `qa-test` or your own runner for that.
 - Large manuals take many tokens; scope with `--chapter`.
 - Test accounts are placeholders (`<role>@example.com`); map them to your own test users.
