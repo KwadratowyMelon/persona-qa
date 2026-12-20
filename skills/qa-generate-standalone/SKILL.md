@@ -17,6 +17,7 @@ human-like use cases for every role and every section. You need only your own fi
 - `--chapter "<name>"` — only chapters whose title or file name contains this text
 - `--per-section <N>` — use cases per section (default 5–8)
 - `--out <dir>` — output folder (default `qa/`)
+- `--export testrail,xray,zephyr` — also write CSV files for import into these tools (any subset)
 
 ## Steps
 
@@ -122,6 +123,28 @@ human-like use cases for every role and every section. You need only your own fi
    `happy_path|edge_case|negative|permissions`; `priority` ∈ `P1|P2|P3`. `role` must be an `id`
    from `roles.json`; copy its `title` and `test_account`. Timestamps are UTC ISO 8601.
 
-6. **Check and report.** Re-read each `.jsonl` you wrote: every line parses as JSON, required
-   fields are present, ids are unique. Fix anything wrong. Print a table of use cases per chapter
+6. **Export CSV** (only with `--export`). After the `.jsonl` files are final, write one file per
+   tool, `<out>/export/<tool>.csv`, with **all** use cases in `<out>/usecases/` (not only this run),
+   in `id` order. All three tools import steps as **one row per step**: the case fields go on the
+   step-1 row; later rows of the same case leave them empty and fill only the step columns (Xray:
+   repeat `TCID` on every row). `expected_result` goes on the case's last step row.
+   - **CSV rules:** comma separator, header row, every field in double quotes, a `"` inside a field
+     written as `""`, UTF-8 without BOM, one record per line (replace line breaks inside a field
+     with a space). Multi-valued fields (preconditions, labels) are joined with `; `.
+   - **Mappings:** `P1/P2/P3` → `High/Medium/Low` (Zephyr: `High/Normal/Low`). Type for TestRail:
+     `happy_path`, `edge_case` → `Functional`, `negative` → `Destructive`, `permissions` →
+     `Security`. Labels = `type`, `role` and `tags`, spaces replaced by `-`.
+
+   | File | Columns (in this order) |
+   | --- | --- |
+   | `testrail.csv` | `ID`, `Title`, `Section` (`<chapter> > <section_title>`), `Template` (`Test Case (Steps)`), `Type`, `Priority`, `Preconditions`, `References` (`doc_path`, `manual_pages`), `Steps (Step)`, `Steps (Expected Result)` |
+   | `xray.csv` | `TCID` (the `id`), `Summary` (`title`), `Description` (role + test account, then `Preconditions: …`), `Test Type` (`Manual`), `Priority`, `Labels`, `Action`, `Data` (empty), `Expected Result` |
+   | `zephyr.csv` | `Name` (`<id> <title>`), `Objective` (role + test account), `Precondition`, `Folder` (`/<chapter>/<section_number> <section_title>`, with ` > ` written as ` - ` and no other `/`), `Status` (`Draft`), `Priority`, `Labels`, `Test Script (Step-by-Step) - Step`, `Test Script (Step-by-Step) - Test Data` (empty), `Test Script (Step-by-Step) - Expected Result` |
+
+   Example rows are in `examples/qa/export/`. The importers map columns in a wizard; tell the user
+   to choose the multi-row (one step per row) layout there.
+
+7. **Check and report.** Re-read each `.jsonl` you wrote: every line parses as JSON, required
+   fields are present, ids are unique. Re-read each CSV: every line has as many fields as the
+   header, the number of case-start rows equals the number of use cases. Fix anything wrong. Print a table of use cases per chapter
    and per role, list sections with no use cases, and anything suspicious found in the docs.
