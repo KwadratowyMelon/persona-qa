@@ -5,6 +5,8 @@ of the docs and every user role, realistic **happy-path, edge-case, negative and
 scenarios with preconditions, concrete steps and an observable expected result.
 
 - **Zero setup.** One `SKILL.md`. No database, no scripts, no packages, no pre-approved permissions.
+- **Finds gaps in your docs.** Every rule and exception in the text gets a case; questions the docs
+  leave open and parts not covered are listed in `INDEX.md` for the docs owner.
 - **Roles included.** Uses your `qa/roles.json`, or infers the roles from the docs and writes one.
 - **Plain files out.** `qa/usecases/<chapter>.jsonl` (machine-readable) and
   `qa/usecases_md/<chapter>.md` + `INDEX.md` (human-readable, reviewable in a PR).
@@ -18,23 +20,27 @@ scenarios with preconditions, concrete steps and an observable expected result.
 /qa-generate-standalone docs/manual --chapter "Invoices" --per-section 4
 ```
 
-## Example
+## Example (real documentation)
 
-Input — [`examples/manual/invoices.md`](examples/manual/invoices.md):
+Input: two real pages of the [Gitea](https://gitea.com/gitea/docs) user docs (Apache-2.0),
+[Protected tags](examples/docs/usage/access-control/protected-tags.md) and
+[Blocking a user](examples/docs/usage/access-control/blocking-users.md), with no roles file.
 
-```markdown
-# Invoices
-## Create an invoice
-Accountants create invoices from the Invoices page ... Viewers can only browse invoices.
-```
+Output, in [`examples/qa/`](examples/qa/):
+- [`roles.json`](examples/qa/roles.json): five roles inferred from the docs (repository owner,
+  collaborator, organization owner, site admin, outside user).
+- 15 use cases across 6 sections, as [JSONL](examples/qa/usecases/protected-tags.jsonl) and
+  [Markdown](examples/qa/usecases_md/protected-tags.md). One of them:
 
-Output — [`examples/qa/usecases/invoices.jsonl`](examples/qa/usecases/invoices.jsonl) (one line per case):
+  > **UC-PROTECTED-TAGS-006 — Regex rule protects semantic-version tags only** (repo-owner, happy_path, P1)
+  > 1. Add the rule `/\Av\d+\.\d+\.\d+\z/` allowing only yourself.
+  > 2. As collaborator push `v2.1.0`, then `v2.1`, then `v2.1.0-rc1`.
+  >
+  > **Expected**: only `v2.1.0` is rejected; the anchored regex does not match the other two.
 
-```json
-{"id":"UC-INVOICES-003","section_number":"1.1","section_title":"Invoices > Create an invoice","role":"viewer","type":"permissions","title":"Viewer cannot create an invoice","steps":["Sign in as viewer@example.com.","Open Invoices and look for New invoice.","Open /invoices/new directly."],"expected_result":"The button is hidden and the URL shows an access-denied page; no invoice is created and no 500 error appears.", "...": "..."}
-```
-
-and the same cases as Markdown in [`examples/qa/usecases_md/invoices.md`](examples/qa/usecases_md/invoices.md).
+- [`INDEX.md`](examples/qa/usecases_md/INDEX.md) with **questions the docs leave open**, e.g.
+  *"Does a rule with empty allowed users also block the repository owner?"* and
+  *"Does unblocking restore removed stars and collaborations?"*, each tied to a use case.
 
 ## Limitations
 
@@ -46,4 +52,4 @@ and the same cases as Markdown in [`examples/qa/usecases_md/invoices.md`](exampl
 - Large manuals take many tokens; scope with `--chapter`.
 - Test accounts are placeholders (`<role>@example.com`); map them to your own test users.
 
-MIT licensed.
+MIT licensed. Example docs © Gitea authors, Apache-2.0 ([license](examples/docs/LICENSE-gitea-docs)).
