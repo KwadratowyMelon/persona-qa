@@ -4,7 +4,7 @@ Point your agent at a product manual and get a ready test catalogue: for every s
 of the docs and every user role, realistic **happy-path, edge-case, negative and permission**
 scenarios with preconditions, concrete steps and an observable expected result.
 
-- **Reads the docs you have.** Markdown/MDX folders, PDF manuals (keeps printed section numbers
+- **Reads the docs you have.** Markdown/MDX folders (Docusaurus, Starlight, MkDocs and Hugo includes resolved), PDF manuals (keeps printed section numbers
   and page numbers), Word `.docx`, Confluence and Notion exports, and live Confluence/Notion pages
   if your agent has a connector for them.
 - **Zero setup.** One `SKILL.md`. No database, no scripts, no packages, no pre-approved permissions.

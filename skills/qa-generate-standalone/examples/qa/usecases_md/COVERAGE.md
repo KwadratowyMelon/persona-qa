@@ -4,6 +4,7 @@
 
 - 2 chapters, 6 sections, 31 use cases, 5 roles.
 - 6 of 6 sections have all four types.
+- Cases tagged `doc-gap` (record the outcome, not pass/fail): 1 (UC-PROTECTED-TAGS-003).
 
 ## Sections × types
 
@@ -17,6 +18,10 @@
 | 2.2 | Blocking a user > When you block a user, the user cannot | 1 | 1 | 1 | 2 | 5 |
 
 ### Sections with no use cases
+
+None.
+
+### Sections skipped (navigation only)
 
 None.
 
