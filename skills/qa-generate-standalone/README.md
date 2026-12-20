@@ -8,11 +8,12 @@ scenarios with preconditions, concrete steps and an observable expected result.
   and page numbers), Word `.docx`, Confluence and Notion exports, and live Confluence/Notion pages
   if your agent has a connector for them.
 - **Zero setup.** One `SKILL.md`. No database, no scripts, no packages, no pre-approved permissions.
-- **Finds gaps in your docs.** Every rule and exception in the text gets a case; questions the docs
-  leave open and parts not covered are listed in `INDEX.md` for the docs owner.
+- **Coverage report.** `COVERAGE.md` shows which sections lack a happy-path, edge, negative or
+  permission case, which roles are never tested, which forbidden actions no case checks, the
+  questions your docs leave open, and the rules that got no case: a to-do list for QA and docs.
 - **Roles included.** Uses your `qa/roles.json`, or infers the roles from the docs and writes one.
 - **Plain files out.** `qa/usecases/<chapter>.jsonl` (machine-readable) and
-  `qa/usecases_md/<chapter>.md` + `INDEX.md` (human-readable, reviewable in a PR).
+  `qa/usecases_md/<chapter>.md` + `INDEX.md` + `COVERAGE.md` (human-readable, reviewable in a PR).
 - **Imports into your test tool.** `--export testrail,xray,zephyr` adds ready CSV files for
   TestRail, Xray (Jira) and Zephyr Scale, one step per row with the expected result on the last step.
 - **Compatible** with the `qa-test` skill from [persona-qa](https://github.com/KwadratowyMelon/persona-qa),
@@ -37,7 +38,7 @@ Input: two real pages of the [Gitea](https://gitea.com/gitea/docs) user docs (Ap
 Output, in [`examples/qa/`](examples/qa/):
 - [`roles.json`](examples/qa/roles.json): five roles inferred from the docs (repository owner,
   collaborator, organization owner, site admin, outside user).
-- 15 use cases across 6 sections, as [JSONL](examples/qa/usecases/protected-tags.jsonl) and
+- 31 use cases across 6 sections, as [JSONL](examples/qa/usecases/protected-tags.jsonl) and
   [Markdown](examples/qa/usecases_md/protected-tags.md). One of them:
 
   > **UC-PROTECTED-TAGS-006 — Regex rule protects semantic-version tags only** (repo-owner, happy_path, P1)
@@ -46,11 +47,20 @@ Output, in [`examples/qa/`](examples/qa/):
   >
   > **Expected**: only `v2.1.0` is rejected; the anchored regex does not match the other two.
 
-- CSV exports of the same 15 cases for [TestRail](examples/qa/export/testrail.csv),
+- CSV exports of the same 31 cases for [TestRail](examples/qa/export/testrail.csv),
   [Xray](examples/qa/export/xray.csv) and [Zephyr Scale](examples/qa/export/zephyr.csv).
-- [`INDEX.md`](examples/qa/usecases_md/INDEX.md) with **questions the docs leave open**, e.g.
-  *"Does a rule with empty allowed users also block the repository owner?"* and
-  *"Does unblocking restore removed stars and collaborations?"*, each tied to a use case.
+- [`COVERAGE.md`](examples/qa/usecases_md/COVERAGE.md). The first pass wrote 15 cases; the report
+  showed what was missing:
+
+  | # | Section | happy | edge | negative | permissions |
+  | --- | --- | --- | --- | --- | --- |
+  | 1.1 | Setting up protected tags | 1 | 2 | **0** | 2 |
+  | 2.1 | When you block a user | **0** | 2 | **0** | **0** |
+
+  plus three forbidden actions no case checked (e.g. *an outside user pushing a tag*) and listed
+  rules with no case. A second pass filled every gap: now all 6 sections have all four types and
+  only the **questions the docs leave open** remain, e.g. *"Does a rule with empty allowed users
+  also block the repository owner?"* and *"Does unblocking restore removed stars?"*.
 
 ## Limitations
 

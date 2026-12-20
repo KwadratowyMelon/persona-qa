@@ -92,10 +92,10 @@ human-like use cases for every role and every section. You need only your own fi
    - Every explicit rule, exception or list item in the section ("only X can…", "if left empty no
      one…", "admins can still…") ends up in at least one case; group short list items into one
      case rather than dropping them. More than `--per-section` cases is fine when the section
-     holds more rules; what you still skip goes under *Not covered* in `INDEX.md`.
+     holds more rules; what you still skip goes under *Not covered* in `COVERAGE.md`.
    - When the docs leave the outcome open (two rules overlap, what the user sees on refusal,
      whether an action is reversible), still write the case, tag it `doc-gap`, make
-     `expected_result` say what to record, and list the question in `INDEX.md`.
+     `expected_result` say what to record, and list the question in `COVERAGE.md`.
 
 5. **Write the files** (create folders as needed, overwrite only the chapters you regenerated):
    - `<out>/usecases/<chapter-slug>.jsonl` — one JSON object per line, sorted by `section_number`
@@ -103,9 +103,24 @@ human-like use cases for every role and every section. You need only your own fi
    - `<out>/usecases_md/<chapter-slug>.md` — readable version: chapter heading, then per section a
      `## <number> <title>` heading and per use case `### <id> — <title>` with role, type, priority,
      preconditions, numbered steps, expected result (see `examples/qa/usecases_md/`).
-   - `<out>/usecases_md/INDEX.md` — table: chapter, source file, sections, use cases, link; then
-     `## Questions the docs leave open` (each with the related use case id) and `## Not covered`.
-     These two lists are part of the deliverable: they tell the docs owner what is missing.
+   - `<out>/usecases_md/INDEX.md` — table: chapter, source file, sections, use cases, link; and a
+     link to `COVERAGE.md`.
+   - `<out>/usecases_md/COVERAGE.md` — the coverage report, built from **all** sections found in
+     step 2 (including those with no use cases, which the `.jsonl` cannot show) and all records in
+     `<out>/usecases/`. Count from the files, not from memory. Sections, in this order:
+     1. `## Summary` — chapters, sections, use cases, roles; how many sections have all four types.
+     2. `## Sections × types` — one row per section (`number`, title, then counts for `happy_path`,
+        `edge_case`, `negative`, `permissions`, total); write `**0**` for a missing type so gaps
+        stand out. Then `### Sections with no use cases` and `### Sections missing a type`.
+     3. `## Roles × chapters` — use case counts per role and chapter, total per role. Then
+        `### Roles without use cases` and `### Restricted roles never tested for permissions`
+        (roles with `forbidden` entries but no `permissions` case).
+     4. `## Forbidden actions not tested` — each `forbidden` entry of `roles.json` that no
+        `permissions` case exercises, with the role.
+     5. `## Questions the docs leave open` — each with the related use case id, if any.
+     6. `## Not covered` — rules or list items from the docs that got no case, with section number.
+     Lists 4–6 are written for the docs owner and the QA lead: what to document and what to test
+     next. Write `None.` under a heading with nothing to report; never drop a heading.
    When a `.jsonl` already exists, keep records whose `id` you are not regenerating and keep their
    `created_at`.
 
@@ -146,5 +161,6 @@ human-like use cases for every role and every section. You need only your own fi
 
 7. **Check and report.** Re-read each `.jsonl` you wrote: every line parses as JSON, required
    fields are present, ids are unique. Re-read each CSV: every line has as many fields as the
-   header, the number of case-start rows equals the number of use cases. Fix anything wrong. Print a table of use cases per chapter
+   header, the number of case-start rows equals the number of use cases. Check that the totals in
+   `COVERAGE.md` match the number of records. Fix anything wrong. Print a table of use cases per chapter
    and per role, list sections with no use cases, and anything suspicious found in the docs.
