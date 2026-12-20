@@ -1,0 +1,10 @@
+{
+  "roles": [
+    {"id": "viewer", "title": "Read-Only Viewer", "test_account": "viewer@example.com",
+     "persona": "Manager who checks invoices but never changes them.",
+     "allowed": ["Browse and filter invoices"], "forbidden": ["Create, edit or delete invoices"]},
+    {"id": "accountant", "title": "Accountant", "test_account": "accountant@example.com",
+     "persona": "Issues and corrects invoices every day.",
+     "allowed": ["Create, edit and delete draft invoices"], "forbidden": ["Delete issued invoices"]}
+  ]
+}
