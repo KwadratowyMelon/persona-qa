@@ -1,7 +1,7 @@
 # Protected tags — Persona QA Use Cases
 
 - **Doc Source**: `docs/usage/access-control/protected-tags.md`
-- **Total Use Cases**: 15 (3 sections)
+- **Total Use Cases**: 16 (3 sections)
 
 ## 1.0 Protected tags (Overview)
 
@@ -94,6 +94,14 @@
 1. As repo-owner@example.com open `/outside-user/their-repo/settings/tags` directly.
 
 **Expected**: Access is denied (403/404, not 500) and no rule can be created in someone else's repository.
+
+### UC-PROTECTED-TAGS-016 — Collaborator removed from a rule's allowed users can no longer push
+- **Role**: Collaborator (write access) (`collaborator@example.com`) · **Type**: negative · **Priority**: P1
+- **Preconditions**: Rule `v*` allows repo-owner@example.com and collaborator@example.com; collaborator has pushed `v1.0.0` under that rule
+1. As repo-owner remove collaborator from the rule's allowed users and Save.
+2. As collaborator push `v1.1.0`.
+
+**Expected**: The push is rejected; `v1.1.0` is not created and `v1.0.0` is unchanged.
 
 ## 1.2 Protected tags > Pattern protected tags
 

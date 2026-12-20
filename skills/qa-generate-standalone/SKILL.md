@@ -111,19 +111,33 @@ confirmation.
    - `happy_path` — a realistic end-to-end task.
    - `edge_case` — stateful chains (edit → undo → redo, edits before/after save), boundaries
      (dates, time zones, max lengths, zero items), narrow viewport, rapid switching of filters/views.
-   - `negative` — someone who *is* allowed to try does something that must fail or be handled
-     safely; expect a clear refusal and no change. Look for all of these, not only form fields:
+   - `negative` — an action that must fail or be handled safely because of *what* is done or
+     *when*; expect a clear refusal and no change. Look for all five kinds, not only form fields,
+     and tag each negative case with its kind (`bad-input`, `wrong-state`, `broken-rule`,
+     `consequence-check`, `cancel`):
      - **bad input:** empty required fields, illegal characters, zero/negative/huge numbers,
-       duplicates, over-long text;
-     - **wrong state:** acting on something already in the target state, deleted or deactivated;
-       a stale page after someone else changed the object; double submit; two tabs at once;
+       duplicates, over-long text. When the docs state no limit or format for a field, write at
+       most one bad-input case per form, tag it also `doc-gap`, and expect "refused or saved,
+       record which; no HTTP 500, no partial change" — never assert a validation the docs do not
+       state;
+     - **wrong state:** acting on something already deleted or deactivated; a stale page after
+       someone else changed the object; double submit; two tabs at once. At most one per flow,
+       and only where a second attempt could repeat a documented effect (an email, a notification)
+       or where the change makes a documented rule apply; otherwise skip it;
      - **broken rule:** an attempt that violates a rule the docs state ("the only owner cannot…",
        "the due date cannot be before…");
-     - **consequence check:** for every effect the docs list ("credentials no longer work", "invite
-       links are disabled", "bots stay deactivated"), use the old thing and expect it to fail;
-     - **cancel / discard:** at most one case per flow (not per section), since every flow has one.
+     - **consequence check:** for every effect the docs list that takes something away
+       ("credentials no longer work", "invite links are disabled", "bots stay deactivated"), use
+       the old thing and expect it to fail. An effect that adds something to see (a badge, an
+       icon) is checked in a `happy_path` instead;
+     - **cancel / discard:** at most one case per flow. A *flow* is one documented procedure: one
+       steps block, all its tabs together. A section whose only negative is a cancel counts as
+       missing `negative` in `COVERAGE.md`.
    - `permissions` — refused because of *who* you are (the role), where `negative` is refused
-     because of *what* you do or *when*. A restricted role tries a forbidden action or route; expect it hidden or
+     because of *what* you do or *when*. If the docs name the role (guest, new member) a refusal is
+     `permissions`; if the restriction results from an action in the same test (deactivated,
+     demoted, unsubscribed, a permission just removed), it is a `negative` consequence check, tagged
+     `forbidden:<role>` even when it is that role's own case. A restricted role tries a forbidden action or route; expect it hidden or
      cleanly rejected (no HTTP 500, no silent change). Write it from the restricted role's own
      session (sign in as that role, try the action). When a rule about role X can only be checked
      from another role's session (an admin deactivates X, then checks X is cut off), tag that case
@@ -143,11 +157,12 @@ confirmation.
      one…", "admins can still…") ends up in at least one case; group short list items into one
      case rather than dropping them. More than `--per-section` cases is fine when the section
      holds more rules; what you still skip goes under *Not covered* in `COVERAGE.md`.
-   - When the docs leave the outcome open (two rules overlap, what the user sees on refusal,
-     whether an action is reversible), still write the case, tag it `doc-gap`, make
+   - When the docs leave the outcome open (two rules overlap, whether an action is reversible,
+     whether it succeeds at all), still write the case, tag it `doc-gap`, make
      `expected_result` say what to record, and list the question in `COVERAGE.md`. Before calling
      something a gap, check the whole chapter including resolved includes and admonitions: a
-     "only available to owners" banner answers "who may do this".
+     "only available to owners" banner answers "who may do this". The wording of an undocumented
+     message is not a gap: write "record the message shown" and keep the priority.
    - Do not write the same check twice for two roles or two sections; one case per rule, with
      the other role in the steps when it matters.
    - Priority: `P1` = an explicit rule, permission, security or data-loss behaviour; `P2` = main
@@ -167,7 +182,8 @@ confirmation.
      `<out>/usecases/`. Count from the files, not from memory. Sections, in this order:
      1. `## Summary` — chapters, sections, use cases, roles; how many sections have all four
         types; how many cases are tagged `doc-gap`, with their ids (they end in "record…" rather
-        than pass/fail, so a QA lead can keep them out of a regression suite).
+        than pass/fail, so a QA lead can keep them out of a regression suite); negatives by kind
+        (`bad-input`, `wrong-state`, `broken-rule`, `consequence-check`, `cancel`).
      2. `## Sections × types` — one row per section (`number`, title, then counts for `happy_path`,
         `edge_case`, `negative`, `permissions`, total); write `**0**` for a missing type so gaps
         stand out. Then `### Sections with no use cases` (no-text ones marked "(no text)"),

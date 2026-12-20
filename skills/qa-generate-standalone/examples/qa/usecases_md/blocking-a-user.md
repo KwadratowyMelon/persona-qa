@@ -36,7 +36,7 @@
 1. As repo-owner@example.com open account settings > Blocked users.
 2. Enter your own username and Block.
 
-**Expected**: Refused with a clear message; your account and repositories are unchanged.
+**Expected**: Record whether the docs' unstated rule holds: refused with a clear message, or allowed; either way no 500 and no change to your repositories.
 
 ### UC-BLOCKING-A-USER-009 — Block a user from one of their comments
 - **Role**: Repository Owner (`repo-owner@example.com`) · **Type**: happy_path · **Priority**: P2
