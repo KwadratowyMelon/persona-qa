@@ -57,7 +57,7 @@
 **Expected**: The push is rejected with a message naming the protected tag; v2.0.0 does not appear in the Tags list.
 
 ### UC-PROTECTED-TAGS-003 — Rule with empty allowed users and teams blocks everyone, including the owner
-- **Role**: Repository Owner (`repo-owner@example.com`) · **Type**: edge_case · **Priority**: P1
+- **Role**: Repository Owner (`repo-owner@example.com`) · **Type**: edge_case · **Priority**: P3
 - **Preconditions**: Repository has no tag rules
 1. As repo-owner@example.com add a rule for pattern `locked-*` and leave allowed users and teams empty; Save.
 2. As repo-owner@example.com push tag `locked-1`.

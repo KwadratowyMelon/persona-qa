@@ -38,12 +38,16 @@ confirmation.
    **MDX and doc-site Markdown** (Docusaurus, Starlight, Nextra, MkDocs, Hugo) hide text in other
    files; lose none of it:
    - Drop `import`/`export` lines, but first note what each import points to.
-   - A component or include that pulls in another file (`<Foo />` imported from `./_Foo.mdx`,
-     `{!file.md!}`, `--8<-- "file.md"`, `{{< include "file" >}}`, `{{% readfile %}}`) is replaced
-     by that file's text, recursively, even when the file is outside `<path>`. Read local files
-     only; never follow URLs.
-   - Any other component: keep its inner text and its readable attributes (`title="…"`, a
-     `target="settings/users"` is a navigation path, an admonition's type such as *warning*).
+   - A component or include that pulls in another **Markdown/MDX** file (`.md`, `.mdx`,
+     `.markdown`: `<Foo />` imported from `./_Foo.mdx`, `{!file.md!}`, `--8<-- "file.md"`,
+     `{{< include "file" >}}`, `{{% readfile %}}`) is replaced by that file's text, recursively,
+     even when the file is outside `<path>`. Read local files only; never follow URLs.
+   - Any other component, including ones imported from code (`.astro`, `.jsx`, `.tsx`, `.vue`,
+     `.svelte`): keep its inner text and its readable attributes (`title="…"`, a
+     `target="settings/users"` is a navigation path, an admonition's type such as *warning*). You
+     may read a navigation component's source to turn such a `target` into menu names.
+   - Icon components (imported from `~icons/…`, or named `*Icon`) have no text: drop them, keep
+     the words around them, and do not report them.
    - A component you cannot resolve goes under *Not covered* in `COVERAGE.md` with its name and
      section. Never treat a section whose body is only a component as empty before trying this.
    A GitHub/Azure wiki works the same once it is a local folder (e.g. `git clone <repo>.wiki.git`);
@@ -80,9 +84,10 @@ confirmation.
 
 2. **Split into leaf sections.** Inside each chapter, number chapters `1, 2, 3…` in file order.
    Text before the first `##` (under the `# ` heading, or at the top of a file that has none) is
-   section `<n>.0` "<Chapter> (Overview)". Each `##`–`####` heading starts a
-   section numbered by depth (`2.1`, `2.1.1`, …), titled with its parent path joined by ` > `
-   (e.g. `Invoices > Create > Line items`). A skipped level still counts by its depth (a `###`
+   section `<n>.0` "<Chapter> (Overview)"; with no such text there is no `<n>.0`. Each
+   `##`–`####` heading starts a section numbered by depth (`2.1`, `2.1.1`, …), titled with the
+   chapter title and its parent headings joined by ` > ` (heading `Line items` under `Create` in
+   chapter `Invoices` is `Invoices > Create > Line items`). A skipped level still counts by its depth (a `###`
    straight under `#` is `<n>.1`). Ignore headings inside code fences. Keep every section in the
    list you report on in `COVERAGE.md`, but give no use cases to:
    - a section with no text (after step 1's MDX rules): listed with "(no text)";
@@ -111,8 +116,10 @@ confirmation.
    - `permissions` — a restricted role tries a forbidden action or route; expect it hidden or
      cleanly rejected (no HTTP 500, no silent change). Write it from the restricted role's own
      session (sign in as that role, try the action). When a rule about role X can only be checked
-     from another role's session (an admin deactivates X, then checks X is cut off), also tag the
-     case `forbidden:<X>`.
+     from another role's session (an admin deactivates X, then checks X is cut off), tag that case
+     (any type) `forbidden:<X>`. When several roles share a forbidden action, test it once with the
+     role most likely to get it wrong and tag the case `forbidden:<role>` for each other role it
+     stands for.
    `--per-section N` counts all roles together. Aim for all four types in every section that has
    rules to break; a section of one or two sentences may get 1–2 cases (COVERAGE still shows its
    zeros, which is fine). Some sections have no inputs to break, so `negative` may stay thin there.
@@ -133,7 +140,8 @@ confirmation.
    - Do not write the same check twice for two roles or two sections; one case per rule, with
      the other role in the steps when it matters.
    - Priority: `P1` = an explicit rule, permission, security or data-loss behaviour; `P2` = main
-     flows and realistic edge cases; `P3` = cosmetic, speculative or `doc-gap`-only cases.
+     flows and realistic edge cases; `P3` = cosmetic, speculative or `doc-gap` cases (`doc-gap`
+     wins over a P1 reason: an open question is not yet a rule).
 
 5. **Write the files** (create folders as needed, overwrite only the chapters you regenerated):
    - `<out>/usecases/<chapter-slug>.jsonl` — one JSON object per line, sorted by `section_number`
@@ -159,10 +167,14 @@ confirmation.
         their own nor a case tagged `forbidden:<role>`).
      4. `## Forbidden actions not tested` — each `forbidden` entry of `roles.json` that no case
         exercises, counting `permissions` cases of that role and cases tagged `forbidden:<role>`.
+        Then `### Tested` — the other entries, one line each with the case ids that test them
+        (`- admin: Deactivate an organization owner — UC-DEACTIVATE-OR-009`), so a lead can
+        spot-check the mapping.
      5. `## Questions the docs leave open` — one line each: `- <section_number> <question>
         (<use case id>)`, the id left out when no case asks it.
      6. `## Not covered` — rules, list items and unresolved components that got no case, with
-        section number.
+        section number. (For rules that did get a case, the ids in the chapter files and in
+        `### Tested` are the audit trail.)
      Lists 4–6 are written for the docs owner and the QA lead: what to document and what to test
      next. Write `None.` under a heading with nothing to report; never drop a heading.
    When a `.jsonl` already exists, keep records whose `id` you are not regenerating and keep their
@@ -179,8 +191,10 @@ confirmation.
    ```
    Required non-empty: `id`, `chapter`, `section_title`, `role`, `title`, `steps`, `expected_result`.
    `id` = `UC-<CODE>-<NNN>`, unique within the chapter; `<CODE>` is the chapter slug in upper case,
-   cut to its first whole words within 16 characters when longer (`DEACTIVATE-OR` rather than
-   `DEACTIVATE-OR-REACTIVATE-A-USER`), and must differ between chapters. `type` ∈
+   cut to its first whole words within 16 characters when longer, at least two words when they
+   fit (`DEACTIVATE-OR` rather than `DEACTIVATE-OR-REACTIVATE-A-USER`). If two chapters get the
+   same code, the later one adds the first letter of each remaining word (`RESTRICT-PONM`), or
+   failing that a number (`RESTRICT-2`). `type` ∈
    `happy_path|edge_case|negative|permissions`; `priority` ∈ `P1|P2|P3`. `role` must be an `id`
    from `roles.json`; copy its `title` and `test_account`. Timestamps are UTC ISO 8601.
 
@@ -199,9 +213,9 @@ confirmation.
 
    | File | Columns (in this order) |
    | --- | --- |
-   | `testrail.csv` | `ID`, `Title`, `Section` (`<chapter> > <section_title>`; just `<chapter>` for an overview `<n>.0`), `Template` (`Test Case (Steps)`), `Type`, `Priority`, `Preconditions`, `References` (`doc_path` and `manual_pages` joined with `, `), `Steps (Step)`, `Steps (Expected Result)` |
+   | `testrail.csv` | `ID`, `Title`, `Section` (`section_title`, which already starts with the chapter; just `<chapter>` for an overview `<n>.0`), `Template` (`Test Case (Steps)`), `Type`, `Priority`, `Preconditions`, `References` (`doc_path` and `manual_pages` joined with `, `), `Steps (Step)`, `Steps (Expected Result)` |
    | `xray.csv` | `TCID` (the `id`), `Summary` (`title`), `Description` (`Role: <role_title> (<test_account>). Preconditions: <preconditions>`, the last part left out when there are none), `Test Type` (`Manual`), `Priority`, `Labels`, `Action`, `Data` (empty), `Expected Result` |
-   | `zephyr.csv` | `Name` (`<id> <title>`), `Objective` (`Role: <role_title> (<test_account>)`), `Precondition`, `Folder` (`/<chapter>/<section_number> <section_title>`, with ` > ` written as ` - ` and no other `/`), `Status` (`Draft`), `Priority`, `Labels`, `Test Script (Step-by-Step) - Step`, `Test Script (Step-by-Step) - Test Data` (empty), `Test Script (Step-by-Step) - Expected Result` |
+   | `zephyr.csv` | `Name` (`<id> <title>`), `Objective` (`Role: <role_title> (<test_account>)`), `Precondition`, `Folder` (`/<chapter>/<section_number> <section_title without its leading "<chapter> > ">`, with ` > ` written as ` - ` and no other `/`), `Status` (`Draft`), `Priority`, `Labels`, `Test Script (Step-by-Step) - Step`, `Test Script (Step-by-Step) - Test Data` (empty), `Test Script (Step-by-Step) - Expected Result` |
 
    Example rows are in `examples/qa/export/`. The importers map columns in a wizard; tell the user
    to choose the multi-row (one step per row) layout there.

@@ -51,6 +51,15 @@ None.
 
 None.
 
+### Tested
+
+- repo-owner: Change other users' repositories — UC-PROTECTED-TAGS-014
+- collaborator: Change repository settings — UC-PROTECTED-TAGS-004
+- collaborator: Create or update a protected tag unless allowed by the rule — UC-PROTECTED-TAGS-002, UC-PROTECTED-TAGS-003, UC-PROTECTED-TAGS-015
+- org-owner: Block a user who is an organization member (docs: only non-members) — UC-BLOCKING-A-USER-002
+- outside-user: Push to repositories they do not collaborate on — UC-PROTECTED-TAGS-012, UC-BLOCKING-A-USER-013
+- outside-user: Interact with a user who blocked them — UC-BLOCKING-A-USER-006, UC-BLOCKING-A-USER-007, UC-BLOCKING-A-USER-016
+
 ## Questions the docs leave open
 
 - 1.1 Does a rule with empty allowed users/teams also block the repository owner and site admins? (UC-PROTECTED-TAGS-003)
