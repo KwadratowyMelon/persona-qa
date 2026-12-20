@@ -21,18 +21,22 @@ human-like use cases for every role and every section. You need only your own fi
 ## Steps
 
 1. **Find the documentation.** List `*.md` files (also `.mdx`, `.txt`) under the path, sorted.
-   Each file is one **chapter**; its title is the first `# ` heading, else the file name.
+   Each file is one **chapter**; its title is the first `# ` heading, else the file name. Order
+   chapters by a `sidebar_position`/`weight`/`order` front-matter field if present, else by path.
+   Strip YAML/TOML front matter (`---`/`+++` block at the top) and HTML comments before splitting.
    A GitHub/Azure wiki works the same once it is a local folder (e.g. `git clone <repo>.wiki.git`);
    do not fetch anything yourself unless the user gave you the URL.
 
 2. **Split into leaf sections.** Inside each chapter, number chapters `1, 2, 3…` in file order.
    Text under `# ` is section `<n>.0` "<Chapter> (Overview)". Each `##`–`####` heading starts a
    section numbered by depth (`2.1`, `2.1.1`, …), titled with its parent path joined by ` > `
-   (e.g. `Invoices > Create > Line items`). Ignore headings inside code fences. Skip sections with
+   (e.g. `Invoices > Create > Line items`). A skipped level still counts by its depth (a `###`
+   straight under `#` is `<n>.1`). Ignore headings inside code fences. Skip sections with
    no text. Every remaining section gets use cases.
 
 3. **Roles.** If `<out>/roles.json` exists, use it. Otherwise infer the personas the manual
-   implies (who signs in, who approves, who only views, who administers) and write
+   implies (who signs in, who approves, who only views, who administers, and the outsider:
+   an anonymous visitor or a signed-in user with no role, often the one a rule is aimed at) and write
    `<out>/roles.json` in this shape (see `examples/qa/roles.json`):
    ```json
    {"roles": [{"id": "viewer", "title": "Read-Only Viewer", "test_account": "viewer@example.com",
@@ -50,8 +54,18 @@ human-like use cases for every role and every section. You need only your own fi
      cancelling mid-flow, confirmation before irreversible deletes.
    - `permissions` — a restricted role tries a forbidden action or route; expect it hidden or
      cleanly rejected (no HTTP 500, no silent change).
-   Stick to what the section describes; do not invent features. Steps are concrete user actions;
-   `expected_result` is observable.
+   Rules for good cases:
+   - Stick to what the section describes; do not invent features. Steps are concrete actions
+     (UI clicks, or CLI/API calls when the docs describe those, e.g. `git push origin v1.0.0`);
+     `expected_result` is observable and says what must *not* happen too.
+   - Use the docs' own examples as test data: tables of patterns, sample values, listed limits.
+   - Every explicit rule, exception or list item in the section ("only X can…", "if left empty no
+     one…", "admins can still…") ends up in at least one case; group short list items into one
+     case rather than dropping them. More than `--per-section` cases is fine when the section
+     holds more rules; what you still skip goes under *Not covered* in `INDEX.md`.
+   - When the docs leave the outcome open (two rules overlap, what the user sees on refusal,
+     whether an action is reversible), still write the case, tag it `doc-gap`, make
+     `expected_result` say what to record, and list the question in `INDEX.md`.
 
 5. **Write the files** (create folders as needed, overwrite only the chapters you regenerated):
    - `<out>/usecases/<chapter-slug>.jsonl` — one JSON object per line, sorted by `section_number`
@@ -59,7 +73,9 @@ human-like use cases for every role and every section. You need only your own fi
    - `<out>/usecases_md/<chapter-slug>.md` — readable version: chapter heading, then per section a
      `## <number> <title>` heading and per use case `### <id> — <title>` with role, type, priority,
      preconditions, numbered steps, expected result (see `examples/qa/usecases_md/`).
-   - `<out>/usecases_md/INDEX.md` — table: chapter, source file, sections, use cases, link.
+   - `<out>/usecases_md/INDEX.md` — table: chapter, source file, sections, use cases, link; then
+     `## Questions the docs leave open` (each with the related use case id) and `## Not covered`.
+     These two lists are part of the deliverable: they tell the docs owner what is missing.
    When a `.jsonl` already exists, keep records whose `id` you are not regenerating and keep their
    `created_at`.
 

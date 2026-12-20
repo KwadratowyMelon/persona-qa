@@ -1,10 +1,66 @@
 {
   "roles": [
-    {"id": "viewer", "title": "Read-Only Viewer", "test_account": "viewer@example.com",
-     "persona": "Manager who checks invoices but never changes them.",
-     "allowed": ["Browse and filter invoices"], "forbidden": ["Create, edit or delete invoices"]},
-    {"id": "accountant", "title": "Accountant", "test_account": "accountant@example.com",
-     "persona": "Issues and corrects invoices every day.",
-     "allowed": ["Create, edit and delete draft invoices"], "forbidden": ["Delete issued invoices"]}
+    {
+      "id": "repo-owner",
+      "title": "Repository Owner",
+      "test_account": "repo-owner@example.com",
+      "persona": "Maintains a personal repository, sets tag rules and decides who may release.",
+      "allowed": [
+        "Change repository settings, including protected tags",
+        "Block other users from own account settings"
+      ],
+      "forbidden": [
+        "Change other users' repositories"
+      ]
+    },
+    {
+      "id": "collaborator",
+      "title": "Collaborator (write access)",
+      "test_account": "collaborator@example.com",
+      "persona": "Developer with write access who pushes branches and tags day to day.",
+      "allowed": [
+        "Push branches and tags not covered by a protected-tag rule they are excluded from"
+      ],
+      "forbidden": [
+        "Change repository settings",
+        "Create or update a protected tag unless allowed by the rule"
+      ]
+    },
+    {
+      "id": "org-owner",
+      "title": "Organization Owner",
+      "test_account": "org-owner@example.com",
+      "persona": "Runs an organization and its teams; can block non-members on behalf of the organization.",
+      "allowed": [
+        "Block users who are not organization members",
+        "Manage teams and organization repositories"
+      ],
+      "forbidden": [
+        "Block a user who is an organization member (docs: only non-members)"
+      ]
+    },
+    {
+      "id": "site-admin",
+      "title": "Site Administrator",
+      "test_account": "site-admin@example.com",
+      "persona": "Instance administrator; per the docs keeps all actions even when blocked.",
+      "allowed": [
+        "All actions on the instance"
+      ],
+      "forbidden": []
+    },
+    {
+      "id": "outside-user",
+      "title": "Outside User",
+      "test_account": "outside-user@example.com",
+      "persona": "Ordinary signed-in user with no role in the repository; the one who gets blocked.",
+      "allowed": [
+        "Browse public repositories, open issues, star, fork, follow (unless blocked)"
+      ],
+      "forbidden": [
+        "Push to repositories they do not collaborate on",
+        "Interact with a user who blocked them"
+      ]
+    }
   ]
 }
