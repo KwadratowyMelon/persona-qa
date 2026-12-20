@@ -111,9 +111,19 @@ confirmation.
    - `happy_path` — a realistic end-to-end task.
    - `edge_case` — stateful chains (edit → undo → redo, edits before/after save), boundaries
      (dates, time zones, max lengths, zero items), narrow viewport, rapid switching of filters/views.
-   - `negative` — empty required fields, illegal characters, zero/negative numbers, duplicates,
-     cancelling mid-flow, confirmation before irreversible deletes.
-   - `permissions` — a restricted role tries a forbidden action or route; expect it hidden or
+   - `negative` — someone who *is* allowed to try does something that must fail or be handled
+     safely; expect a clear refusal and no change. Look for all of these, not only form fields:
+     - **bad input:** empty required fields, illegal characters, zero/negative/huge numbers,
+       duplicates, over-long text;
+     - **wrong state:** acting on something already in the target state, deleted or deactivated;
+       a stale page after someone else changed the object; double submit; two tabs at once;
+     - **broken rule:** an attempt that violates a rule the docs state ("the only owner cannot…",
+       "the due date cannot be before…");
+     - **consequence check:** for every effect the docs list ("credentials no longer work", "invite
+       links are disabled", "bots stay deactivated"), use the old thing and expect it to fail;
+     - **cancel / discard:** at most one case per flow (not per section), since every flow has one.
+   - `permissions` — refused because of *who* you are (the role), where `negative` is refused
+     because of *what* you do or *when*. A restricted role tries a forbidden action or route; expect it hidden or
      cleanly rejected (no HTTP 500, no silent change). Write it from the restricted role's own
      session (sign in as that role, try the action). When a rule about role X can only be checked
      from another role's session (an admin deactivates X, then checks X is cut off), tag that case
@@ -122,7 +132,8 @@ confirmation.
      stands for.
    `--per-section N` counts all roles together. Aim for all four types in every section that has
    rules to break; a section of one or two sentences may get 1–2 cases (COVERAGE still shows its
-   zeros, which is fine). Some sections have no inputs to break, so `negative` may stay thin there.
+   zeros, which is fine). If a section truly has nothing that can fail, say so in `COVERAGE.md`
+   under *Sections missing a type* ("negative: nothing can fail here") instead of skipping silently.
    Rules for good cases:
    - Stick to what the section describes; do not invent features. Steps are concrete actions
      (UI clicks, or CLI/API calls when the docs describe those, e.g. `git push origin v1.0.0`);

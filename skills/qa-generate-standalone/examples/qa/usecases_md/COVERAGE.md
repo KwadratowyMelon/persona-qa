@@ -2,7 +2,7 @@
 
 ## Summary
 
-- 2 chapters, 6 sections, 31 use cases, 5 roles.
+- 2 chapters, 6 sections, 33 use cases, 5 roles.
 - 6 of 6 sections have all four types.
 - Cases tagged `doc-gap` (record the outcome, not pass/fail): 1 (UC-PROTECTED-TAGS-003).
 
@@ -14,8 +14,8 @@
 | 1.1 | Protected tags > Setting up protected tags | 1 | 2 | 1 | 3 | 7 |
 | 1.2 | Protected tags > Pattern protected tags | 1 | 1 | 1 | 1 | 4 |
 | 2.0 | Blocking a user (Overview) | 3 | 1 | 1 | 1 | 6 |
-| 2.1 | Blocking a user > When you block a user | 1 | 2 | 1 | 1 | 5 |
-| 2.2 | Blocking a user > When you block a user, the user cannot | 1 | 1 | 1 | 2 | 5 |
+| 2.1 | Blocking a user > When you block a user | 1 | 2 | 2 | 1 | 6 |
+| 2.2 | Blocking a user > When you block a user, the user cannot | 1 | 1 | 1 | 3 | 6 |
 
 ### Sections with no use cases
 
@@ -33,11 +33,11 @@ None.
 
 | Role | Protected tags | Blocking a user | Total |
 | --- | --- | --- | --- |
-| Repository Owner (`repo-owner`) | 10 | 8 | 18 |
+| Repository Owner (`repo-owner`) | 10 | 9 | 19 |
 | Collaborator (write access) (`collaborator`) | 4 | 1 | 5 |
 | Organization Owner (`org-owner`) | **0** | 2 | 2 |
 | Site Administrator (`site-admin`) | **0** | 1 | 1 |
-| Outside User (`outside-user`) | 1 | 4 | 5 |
+| Outside User (`outside-user`) | 1 | 5 | 6 |
 
 ### Roles without use cases
 

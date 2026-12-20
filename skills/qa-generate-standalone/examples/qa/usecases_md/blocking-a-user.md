@@ -1,7 +1,7 @@
 # Blocking a user — Persona QA Use Cases
 
 - **Doc Source**: `docs/usage/access-control/blocking-users.md`
-- **Total Use Cases**: 16 (3 sections)
+- **Total Use Cases**: 18 (3 sections)
 
 ## 2.0 Blocking a user (Overview)
 
@@ -95,6 +95,14 @@
 
 **Expected**: The push is rejected; outside-user no longer has write access.
 
+### UC-BLOCKING-A-USER-017 — Cancelled transfer cannot be accepted from the old link
+- **Role**: Repository Owner (`repo-owner@example.com`) · **Type**: negative · **Priority**: P1
+- **Preconditions**: outside-user started transferring a repository to repo-owner; repo-owner has the transfer acceptance page open
+1. As repo-owner@example.com block outside-user in another tab.
+2. Back on the open acceptance page, select Accept transfer.
+
+**Expected**: The transfer is refused as no longer pending; the repository still belongs to outside-user and no 500 error appears.
+
 ## 2.2 Blocking a user > When you block a user, the user cannot
 
 ### UC-BLOCKING-A-USER-006 — Blocked user cannot open issues, comment, star or fork
@@ -129,10 +137,18 @@
 **Expected**: The addition is refused with a message; the team's members are unchanged.
 
 ### UC-BLOCKING-A-USER-016 — Blocked user's remaining interactions are all refused
-- **Role**: Outside User (`outside-user@example.com`) · **Type**: negative · **Priority**: P2
+- **Role**: Outside User (`outside-user@example.com`) · **Type**: permissions · **Priority**: P2
 - **Preconditions**: repo-owner has blocked outside-user; outside-user owns a repository
 1. As outside-user try to follow repo-owner and watch their repository.
 2. Try to transfer your repository to repo-owner.
 3. Try to assign repo-owner to an issue and to add them as collaborator.
 
 **Expected**: Each attempt is refused with a message; nothing changes for repo-owner.
+
+### UC-BLOCKING-A-USER-018 — Comment sent from a page opened before the block is refused
+- **Role**: Outside User (`outside-user@example.com`) · **Type**: negative · **Priority**: P2
+- **Preconditions**: outside-user has an issue on repo-owner's repository open with a drafted comment
+1. As repo-owner@example.com block outside-user.
+2. As outside-user, without reloading, submit the drafted comment.
+
+**Expected**: The comment is refused with a message and is not saved; reloading shows no new comment.
