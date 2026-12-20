@@ -38,7 +38,17 @@
   },
   "testing": {
     "default_count": 5,
-    "cooldown_days": 7
+    "cooldown_days": 7,
+    "generated_tests": {
+      "dir": "",
+      "run_cwd": ".",
+      "run_command": "npx playwright test",
+      "timeout_sec": 600,
+      "imports": [
+        "import { test, expect } from '@playwright/test';"
+      ],
+      "login": ""
+    }
   },
   "security_audit": {
     "exclude_paths": [

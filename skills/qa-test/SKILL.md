@@ -72,6 +72,30 @@ For each picked use case:
      --screenshot "<screenshot.png>"
    ```
    (Add `--bug-id <id>` and `--doc-updated "<doc_path>"` when applicable.)
+7. **After every `pass`, save it as a regression test** (skip this when `testing.generated_tests.dir` in `qa/qa.config.json` is empty):
+   - Write `qa/local/runs/<run_ts>/<UC-ID>-test.json` with the shortest path through the use case that you actually took, using the locators Playwright MCP reported for each action ("Ran Playwright code"):
+     ```json
+     {
+       "uc_id": "<UC-ID>",
+       "account": "<username>",
+       "start_path": "<path after base_url, e.g. resources>",
+       "steps": [
+         {"do": "click", "target": {"testid": "batch-button-Columns"}},
+         {"do": "fill", "target": {"placeholder": "Search"}, "value": "Tank"},
+         {"do": "expect_visible", "target": {"role": "cell", "name": "Tanker"}},
+         {"do": "expect_text", "target": {"testid": "top-menu", "nth": 1}, "value": "Resources"}
+       ]
+     }
+     ```
+     - `do`: `goto` (value: path), `click`, `dblclick`, `hover`, `check`, `uncheck`, `fill`, `type` (key by key, for date pickers and other inputs that ignore `fill`), `select`, `press` (value: key, target optional), `expect_visible`, `expect_hidden`, `expect_text`, `expect_value`, `expect_count`, `expect_url` (value: part of the URL).
+     - `target`: exactly one of `testid`, `role` (with optional `name`), `text`, `label`, `placeholder`; optional `exact: true` and `nth` (0-based, `-1` for the last match) when several elements match. Prefer `testid`, then `role` + `name`.
+     - Sign-in is added for you from `account` and `start_path`; do not put it in `steps`.
+     - End with `expect_*` steps that check the use case's `expected_result`, not only that the page loaded. Leave out what depends on today's date or on data the steps do not create.
+   - Save it; this runs the test once and keeps it only if it passes:
+     ```bash
+     python qa/qa_cli.py save-test --json-file qa/local/runs/<run_ts>/<UC-ID>-test.json
+     ```
+   - On `failed`, read `output_tail`, fix the JSON (usually a locator or a missing wait-for `expect_visible`) and run it again, twice at most. A test that still fails is not a bug in the app: note it in the summary and move on.
 
 ### 4. Session Summary
-Output a concise table of tested Use Cases, Roles, Results, filed/commented Bug IDs + URLs, and updated documentation pages.
+Output a concise table of tested Use Cases, Roles, Results, filed/commented Bug IDs + URLs, updated documentation pages, and saved test files.
