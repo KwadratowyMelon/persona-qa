@@ -4,6 +4,9 @@ Point your agent at a product manual and get a ready test catalogue: for every s
 of the docs and every user role, realistic **happy-path, edge-case, negative and permission**
 scenarios with preconditions, concrete steps and an observable expected result.
 
+- **Reads the docs you have.** Markdown/MDX folders, PDF manuals (keeps printed section numbers
+  and page numbers), Word `.docx`, Confluence and Notion exports, and live Confluence/Notion pages
+  if your agent has a connector for them.
 - **Zero setup.** One `SKILL.md`. No database, no scripts, no packages, no pre-approved permissions.
 - **Finds gaps in your docs.** Every rule and exception in the text gets a case; questions the docs
   leave open and parts not covered are listed in `INDEX.md` for the docs owner.
@@ -17,6 +20,8 @@ scenarios with preconditions, concrete steps and an observable expected result.
 
 ```
 /qa-generate-standalone docs/manual
+/qa-generate-standalone manuals/admin-guide.pdf
+/qa-generate-standalone exports/confluence-space/
 /qa-generate-standalone docs/manual --chapter "Invoices" --per-section 4
 ```
 
@@ -44,8 +49,12 @@ Output, in [`examples/qa/`](examples/qa/):
 
 ## Limitations
 
-- Reads local text/Markdown files. A wiki must be cloned or exported to a folder first; PDFs and
-  Word files need converting to text.
+- Works on local files: a wiki, Confluence space or Notion workspace must be cloned or exported
+  first, unless your agent already has a read connector for it.
+- PDFs must contain text: scanned pages are read as images, which is slower and less reliable.
+  Tables in PDFs may lose their layout.
+- `.docx` needs one `tar` command, which may ask for your permission. Older `.doc`, `.odt` and
+  `.pages`: export to PDF first.
 - Use cases are only as good as the docs: undocumented features get no cases, and the agent
   is told not to invent them. Review before relying on them.
 - Generates cases; it does not run them. Use `qa-test` or your own runner for that.
