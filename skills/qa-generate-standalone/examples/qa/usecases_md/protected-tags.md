@@ -1,7 +1,40 @@
 # Protected tags — Persona QA Use Cases
 
 - **Doc Source**: `docs/usage/access-control/protected-tags.md`
-- **Total Use Cases**: 8 (2 sections)
+- **Total Use Cases**: 15 (3 sections)
+
+## 1.0 Protected tags (Overview)
+
+### UC-PROTECTED-TAGS-009 — Allowed collaborator pushes a tag protected by an exact-name rule
+- **Role**: Collaborator (write access) (`collaborator@example.com`) · **Type**: happy_path · **Priority**: P1
+- **Preconditions**: Rule `stable` allows collaborator@example.com
+1. As collaborator@example.com run `git tag stable && git push origin stable`.
+2. Open the repository's Tags list.
+
+**Expected**: The push succeeds and `stable` is listed; no other user was needed to approve it.
+
+### UC-PROTECTED-TAGS-010 — Adding a rule protects a tag that already exists
+- **Role**: Repository Owner (`repo-owner@example.com`) · **Type**: edge_case · **Priority**: P2
+- **Preconditions**: Tag `beta` exists and no rule matches it
+1. As collaborator@example.com move `beta` with `git push -f origin <new-sha>:refs/tags/beta`; it succeeds.
+2. As repo-owner@example.com add rule `beta` allowing only yourself.
+3. As collaborator@example.com force-push `beta` to another commit again.
+
+**Expected**: The first move succeeds, the second is rejected: the rule applies to existing tags from the moment it is saved.
+
+### UC-PROTECTED-TAGS-011 — A rule without a pattern cannot be saved
+- **Role**: Repository Owner (`repo-owner@example.com`) · **Type**: negative · **Priority**: P2
+1. As repo-owner@example.com open Settings > Tags.
+2. Leave the pattern empty, pick an allowed user and Save.
+
+**Expected**: Saving is refused with a message on the pattern field; no rule is listed and no 500 error appears.
+
+### UC-PROTECTED-TAGS-012 — User without write access cannot push any tag
+- **Role**: Outside User (`outside-user@example.com`) · **Type**: permissions · **Priority**: P1
+- **Preconditions**: outside-user@example.com has read access only
+1. As outside-user clone the repository, create tag `my-tag` and run `git push origin my-tag`.
+
+**Expected**: The push is rejected for lack of write access; `my-tag` does not appear on the server.
 
 ## 1.1 Protected tags > Setting up protected tags
 
@@ -48,6 +81,20 @@
 
 **Expected**: Both the forced update and the delete are rejected; v1.0.0 still points to the original commit.
 
+### UC-PROTECTED-TAGS-013 — Leaving the Tags page without Save stores no rule
+- **Role**: Repository Owner (`repo-owner@example.com`) · **Type**: negative · **Priority**: P2
+1. As repo-owner@example.com open Settings > Tags and type the pattern `v*`, choose an allowed user.
+2. Navigate to another settings page without selecting Save, then come back.
+
+**Expected**: No rule for `v*` exists; tags matching `v*` can still be pushed by collaborators.
+
+### UC-PROTECTED-TAGS-014 — Owner cannot change tag rules of another user's repository
+- **Role**: Repository Owner (`repo-owner@example.com`) · **Type**: permissions · **Priority**: P1
+- **Preconditions**: outside-user@example.com owns repository `their-repo`; repo-owner has no role there
+1. As repo-owner@example.com open `/outside-user/their-repo/settings/tags` directly.
+
+**Expected**: Access is denied (403/404, not 500) and no rule can be created in someone else's repository.
+
 ## 1.2 Protected tags > Pattern protected tags
 
 ### UC-PROTECTED-TAGS-006 — Regex rule protects semantic-version tags only
@@ -72,3 +119,12 @@
 2. Enter the pattern `/v[0-9/` (unclosed bracket) and Save.
 
 **Expected**: Saving fails with a readable validation error; no rule is stored and the page does not return a 500.
+
+### UC-PROTECTED-TAGS-015 — Tag rule allowing a team admits members only
+- **Role**: Collaborator (write access) (`collaborator@example.com`) · **Type**: permissions · **Priority**: P1
+- **Preconditions**: Rule `/-release\z/` allows team `release-managers` only; collaborator@example.com is not in that team
+1. As collaborator@example.com push `2.1-release`.
+2. As repo-owner add collaborator to `release-managers`.
+3. As collaborator push `2.1-release` again.
+
+**Expected**: The first push is rejected, the second succeeds after joining the team.

@@ -1,7 +1,7 @@
 # Blocking a user — Persona QA Use Cases
 
 - **Doc Source**: `docs/usage/access-control/blocking-users.md`
-- **Total Use Cases**: 7 (3 sections)
+- **Total Use Cases**: 16 (3 sections)
 
 ## 2.0 Blocking a user (Overview)
 
@@ -15,7 +15,7 @@
 **Expected**: outside-user is listed as blocked; outside-user receives no notification about it.
 
 ### UC-BLOCKING-A-USER-002 — Organization owner cannot block a member of the organization
-- **Role**: Organization Owner (`org-owner@example.com`) · **Type**: negative · **Priority**: P2
+- **Role**: Organization Owner (`org-owner@example.com`) · **Type**: permissions · **Priority**: P2
 - **Preconditions**: collaborator@example.com is a member of the organization
 1. Sign in as org-owner@example.com and open the organization's settings for blocked users.
 2. Try to block collaborator@example.com.
@@ -30,6 +30,27 @@
 3. Star the repository.
 
 **Expected**: All actions succeed, as the docs state admins keep all permissions when blocked.
+
+### UC-BLOCKING-A-USER-008 — You cannot block yourself
+- **Role**: Repository Owner (`repo-owner@example.com`) · **Type**: negative · **Priority**: P3
+1. As repo-owner@example.com open account settings > Blocked users.
+2. Enter your own username and Block.
+
+**Expected**: Refused with a clear message; your account and repositories are unchanged.
+
+### UC-BLOCKING-A-USER-009 — Block a user from one of their comments
+- **Role**: Repository Owner (`repo-owner@example.com`) · **Type**: happy_path · **Priority**: P2
+- **Preconditions**: outside-user has commented on an issue in your repository
+1. As repo-owner@example.com open the comment's menu and choose Block user; confirm.
+
+**Expected**: outside-user appears in your blocked users list; the comment stays visible.
+
+### UC-BLOCKING-A-USER-010 — Block a user from account settings by username
+- **Role**: Repository Owner (`repo-owner@example.com`) · **Type**: happy_path · **Priority**: P2
+1. As repo-owner@example.com open account settings > Blocked users.
+2. Enter `outside-user` and Block.
+
+**Expected**: outside-user is listed as blocked, the same as when blocked from the profile.
 
 ## 2.1 Blocking a user > When you block a user
 
@@ -50,6 +71,30 @@
 
 **Expected**: The transfer is no longer pending and the repository still belongs to outside-user.
 
+### UC-BLOCKING-A-USER-011 — Blocking removes your own stars, watches and assignments on their side
+- **Role**: Repository Owner (`repo-owner@example.com`) · **Type**: happy_path · **Priority**: P1
+- **Preconditions**: You star and watch outside-user's repository and are assigned to one of its issues; outside-user follows you
+1. As repo-owner@example.com block outside-user.
+2. Open outside-user's repository: stargazers, watchers and the issue's assignees.
+3. Open your followers list.
+
+**Expected**: You are no longer a stargazer, watcher or assignee on their repository, and outside-user no longer follows you.
+
+### UC-BLOCKING-A-USER-012 — Cancelling the block keeps every relationship
+- **Role**: Repository Owner (`repo-owner@example.com`) · **Type**: negative · **Priority**: P2
+- **Preconditions**: outside-user is a collaborator on your repository and stars it
+1. As repo-owner@example.com choose Block on outside-user's profile.
+2. Cancel the confirmation.
+
+**Expected**: outside-user is not blocked and is still a collaborator and stargazer.
+
+### UC-BLOCKING-A-USER-013 — Collaborator removed by a block loses push access
+- **Role**: Outside User (`outside-user@example.com`) · **Type**: permissions · **Priority**: P1
+- **Preconditions**: outside-user was a collaborator on repo-owner's repository; repo-owner has blocked outside-user
+1. As outside-user push a branch to repo-owner's repository.
+
+**Expected**: The push is rejected; outside-user no longer has write access.
+
 ## 2.2 Blocking a user > When you block a user, the user cannot
 
 ### UC-BLOCKING-A-USER-006 — Blocked user cannot open issues, comment, star or fork
@@ -68,3 +113,26 @@
 2. As repo-owner open notifications.
 
 **Expected**: repo-owner gets no notification for that mention.
+
+### UC-BLOCKING-A-USER-014 — Users who are not blocked are unaffected
+- **Role**: Collaborator (write access) (`collaborator@example.com`) · **Type**: happy_path · **Priority**: P2
+- **Preconditions**: repo-owner has blocked outside-user
+1. As collaborator@example.com star, watch and comment on an issue in repo-owner's repository.
+
+**Expected**: All actions succeed; the block concerns only outside-user.
+
+### UC-BLOCKING-A-USER-015 — User blocked by an organization cannot be added to its teams
+- **Role**: Organization Owner (`org-owner@example.com`) · **Type**: edge_case · **Priority**: P2
+- **Preconditions**: The organization has blocked outside-user
+1. As org-owner@example.com open a team and try to add outside-user as member.
+
+**Expected**: The addition is refused with a message; the team's members are unchanged.
+
+### UC-BLOCKING-A-USER-016 — Blocked user's remaining interactions are all refused
+- **Role**: Outside User (`outside-user@example.com`) · **Type**: negative · **Priority**: P2
+- **Preconditions**: repo-owner has blocked outside-user; outside-user owns a repository
+1. As outside-user try to follow repo-owner and watch their repository.
+2. Try to transfer your repository to repo-owner.
+3. Try to assign repo-owner to an issue and to add them as collaborator.
+
+**Expected**: Each attempt is refused with a message; nothing changes for repo-owner.
