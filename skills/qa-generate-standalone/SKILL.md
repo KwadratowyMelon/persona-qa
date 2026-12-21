@@ -11,7 +11,10 @@ human-like use cases for every role and every section. You need only your own fi
 If Python or another scripting language is available, you may write one short script using only
 its standard library to produce the Markdown files, `COVERAGE.md` counts and CSVs from the `.jsonl`
 files, and to run the checks in step 7 (Python: `csv.writer(f, quoting=csv.QUOTE_ALL,
-lineterminator="\n")`). That is cheaper and more reliable than writing them by hand. The script
+lineterminator="\n")`). That is cheaper and more reliable than writing them by hand. For HTML
+exports the script may also extract the text of the content element (headings marked with their
+level, list items, links' text) with the standard library's `html.parser`, and you read that
+instead of the raw HTML. The script
 only formats and counts: you write every use case yourself. Run end to end without pausing for
 confirmation.
 
@@ -88,12 +91,14 @@ confirmation.
        only; you may start reading after the closing `</style>` to skip the CSS. Skip the
        `<header>` (icon, cover, `p.page-description`, `table.properties`), the "On this page"
        column with `nav.table_of_contents`, and the "← Previous / Next →" link columns at the end.
-       Treat `div.column-list` columns as one flow in order. A first body `<h1>` that repeats the
-       page title is dropped. Body `<h1>`/`<h2>`/`<h3>` are levels 2/3/4 below the title (like
+       Treat `div.column-list` columns as one flow in order. A first body `<h1>` that repeats or
+       only extends the page title is dropped. Body `<h1>`/`<h2>`/`<h3>` are levels 2/3/4 below the title (like
        `##`/`###`/`####`); a heading whose whole text is bold is still a heading, a bold paragraph
        is not. Keep the text inside toggles (`<details>`), callouts (`figure.callout`) and quotes;
-       a `blockquote.quote-large` right after the title is a subtitle. Consecutive
-       `<ol start="N">` lists are steps of one procedure.
+       a `blockquote.quote-large` right after the title (or after the dropped repeated `<h1>`) is
+       a subtitle: drop it, and it does not make an `<n>.0` section on its own. Elsewhere a
+       `quote-large` is a quote, not a heading. Consecutive `<ol start="N">` lists are one
+       numbered list; it is a procedure only when its items are actions.
      - **Markdown:** the first `# ` line is the title; later `# ` lines are body Heading 1 and
        count as `##`. Skip the property lines right under the title (`Owner:`, `Tags:`,
        `Last edited:`…).
@@ -108,7 +113,9 @@ confirmation.
 
    **Images** (any format): keep a caption or alt text as text. If an image looks like it carries
    content (a diagram, a screenshot of a form) and you can view it, read it; otherwise list it
-   under *Not covered* with its section. Drop page icons and emoji.
+   under *Not covered* with its section. Drop page icons and emoji. An `.svg` is text: search it
+   for `<text>` elements instead of reading it whole; if it has none, its words are outlines —
+   list it under *Not covered*.
 
 2. **Split into leaf sections.** Inside each chapter, number chapters `1, 2, 3…` in file order.
    Text before the first `##` (under the `# ` heading, or at the top of a file that has none) is
@@ -120,12 +127,18 @@ confirmation.
    list you report on in `COVERAGE.md`, but give no use cases to:
    - a section with no text (after step 1's MDX rules): listed with "(no text)";
    - a navigation-only section, whose body is only links, a table of contents or a
-     "See also"/"Related articles"/"Next steps" list: listed as skipped (navigation only);
+     "See also"/"Related articles"/"Next steps" list: listed as skipped (navigation only). Links
+     that download or install something (installers, releases) are actions, not navigation;
    - a section with nothing a tester can do or observe in the product (a concept or analogy,
      motivation or marketing, legal text with no product behaviour, a placeholder such as "under
      construction" or "Add content here"): listed as "(nothing testable): <a few words of reason>".
      Legal and policy pages are not skipped as a whole: a clause that states product behaviour
-     (when payouts happen, what fee is deducted, what an opt-out stops) gets cases like any rule;
+     (when payouts happen, what fee is deducted, what an opt-out stops) gets cases like any rule.
+     Before marking a concept section nothing testable, check whether it names a mechanism no
+     other section tests (a fee, a payout, a limit, a restriction); if so, give it one `doc-gap`
+     case or list it under *Not covered*. A process run by people outside the product (write to an
+     email address, contact support) is not product behaviour: list it under *Not covered*, not as
+     a case;
    - the second of two sections with the same title and text: listed as a duplicate under
      *Questions the docs leave open*.
    Every other section gets use cases.
@@ -201,7 +214,8 @@ confirmation.
    - When the docs hand a procedure off to an external link ("follow the installation
      tutorial"), write the case at the level the docs give (what must be true afterwards), tag it
      `doc-gap`, and list under *Questions the docs leave open* that the steps live outside the docs
-     (name the link text, not the URL).
+     (name the link text, not the URL; when the text says nothing, such as "here", name the
+     section it is in).
    - Do not write the same check twice for two roles or two sections; one case per rule, with
      the other role in the steps when it matters.
    - Priority: `P1` = an explicit rule, permission, security or data-loss behaviour; `P2` = main
@@ -223,10 +237,11 @@ confirmation.
         types; how many cases are tagged `doc-gap`, with their ids (they end in "record…" rather
         than pass/fail, so a QA lead can keep them out of a regression suite); negatives by kind
         (`bad-input`, `wrong-state`, `broken-rule`, `consequence-check`, `cancel`).
-     2. `## Sections × types` — one row per section (`number`, title, then counts for `happy_path`,
+     2. `## Sections × types` — one row per section from step 2, including those with no use
+        cases (`number`, title, then counts for `happy_path`,
         `edge_case`, `negative`, `permissions`, total); write `**0**` for a missing type so gaps
-        stand out. Then `### Sections with no use cases` (marked "(no text)" or "(nothing
-        testable): <reason>"),
+        stand out. Then `### Sections with no use cases` (marked "(no text)", "(nothing
+        testable): <reason>" or "(duplicate of <number>)"),
         `### Sections skipped (navigation only)` and `### Sections missing a type`.
      3. `## Roles × chapters` — use case counts per role and chapter, total per role; rows as
         ``<role_title> (`<id>`)``. Then `### Roles without use cases` and `### Restricted roles never
@@ -244,8 +259,9 @@ confirmation.
         `### Tested` are the audit trail.)
      Lists 4–6 are written for the docs owner and the QA lead: what to document and what to test
      next. Write `None.` under a heading with nothing to report; never drop a heading.
-   When a `.jsonl` already exists, keep records whose `id` you are not regenerating and keep their
-   `created_at`.
+   A chapter with no use cases gets no `.jsonl`; its `.md` lists its sections with the reason, and
+   `INDEX.md` shows 0. When a `.jsonl` already exists, keep records whose `id` you are not
+   regenerating and keep their `created_at`.
 
    **Record schema** (compatible with `qa-test` from persona-qa):
    ```json
