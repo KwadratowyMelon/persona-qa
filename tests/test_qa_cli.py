@@ -551,6 +551,39 @@ def test_save_test_renders_quoted_steps_and_keeps_only_passing_tests() -> None:
             pass
 
 
+def test_old_database_is_migrated_and_delete_keeps_history() -> None:
+    root = use_tmp_repo()
+    q.LOCAL_DIR.mkdir()
+    old = sqlite3.connect(q.DB_PATH)  # a use_cases table from before doc_path and priority existed
+    old.execute("CREATE TABLE use_cases (id TEXT PRIMARY KEY, chapter TEXT NOT NULL, section_title TEXT NOT NULL, role TEXT NOT NULL, title TEXT NOT NULL)")
+    old.execute("CREATE TABLE test_runs (run_id INTEGER PRIMARY KEY AUTOINCREMENT, uc_id TEXT NOT NULL, tested_at TEXT NOT NULL, result TEXT NOT NULL)")
+    old.execute("INSERT INTO test_runs (uc_id, tested_at, result) VALUES ('UC-OLD', '2026-01-01T00:00:00+00:00', 'fail')")
+    old.commit()
+    old.close()
+    batch = [{"id": i, "chapter": c, "title": "t", "section_title": "S", "role": "r", "steps": ["a"], "expected_result": "e"}
+             for i, c in (("UC-OLD", "Login"), ("UC-NEW", "login"), ("UC-X", "Orders"))]
+    (root / "b.json").write_text(json.dumps(batch))
+    q.cmd_upsert_uc(SimpleNamespace(file=str(root / "b.json")))
+    assert len(q.load_all_jsonl()) == 3
+    q.cmd_delete_uc(SimpleNamespace(id=None, chapter="LOGIN"))  # both spellings share login.jsonl
+    assert [r["id"] for r in q.load_all_jsonl()] == ["UC-X"]
+    assert sqlite3.connect(q.DB_PATH).execute("SELECT COUNT(*) FROM test_runs").fetchone()[0] == 1
+
+
+def test_mail_only_goes_to_reserved_domains() -> None:
+    root = use_tmp_repo()
+    for addr, code in (("a@example.com", 0), ("b@mail.test", 0), ("c@company.com", 3), ("d@example.com.evil.io", 3)):
+        try:
+            q.cmd_mail_check(SimpleNamespace(address=addr))
+        except SystemExit as e:
+            assert e.code == code, (addr, e.code)
+    (root / "qa/qa.config.json").write_text(json.dumps({"testing": {"mail_catcher": True}}))
+    try:
+        q.cmd_mail_check(SimpleNamespace(address="c@company.com"))
+    except SystemExit as e:
+        assert e.code == 0
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):
