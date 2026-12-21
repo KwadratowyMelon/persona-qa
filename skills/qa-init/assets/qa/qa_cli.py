@@ -59,7 +59,7 @@ CLAUDE_ALLOW = [
     "Edit(qa/local/*.json)",
     "Edit(qa/local/runs/**)",
     "Edit(qa/roles.json)",
-    "Edit(qa/usecases_md/COVERAGE.md)",  # written by /qa-generate; plain Markdown, never run
+    "Edit(qa/usecases_md/COVERAGE*.md)",  # written by /qa-generate; plain Markdown, never run
     "Bash(python qa/qa_cli.py:*)",
     "Bash(python3 qa/qa_cli.py:*)",
     "Bash(mkdir -p qa/*)",  # not "qa/:*": a ":*" only matches after a space, so that rule never matched a path
@@ -744,6 +744,19 @@ def ado_request(
         raise RuntimeError(f"ADO HTTP {exc.code} on {method} {url}: {err_body[:800]}") from exc
 
 
+def page_chapter_name(stem: str, text: str) -> str:
+    """The page's own "# Title" outside code fences; else the file name ("user-settings" -> "User settings")."""
+    fence = None
+    for line in text.splitlines():
+        fm = re.match(r"^\s*(`{3,}|~{3,})", line)
+        if fm:
+            fence = None if fence and fm.group(1).startswith(fence) else (fence or fm.group(1))
+        elif not fence and (m := re.match(r"^#\s+(.+?)\s*#*\s*$", line)):
+            return m.group(1)
+    name = stem.replace("-", " ").replace("_", " ").strip()
+    return name[:1].upper() + name[1:]
+
+
 def cmd_manual_sections(args: argparse.Namespace) -> None:
     cfg = load_config()
     provider = cfg["manual"]["provider"]
@@ -755,11 +768,12 @@ def cmd_manual_sections(args: argparse.Namespace) -> None:
             raise RuntimeError(f"Manual path does not exist: {base}")
         files = [base] if base.is_file() else sorted(p for p in base.rglob("*.md") if p.name.lower() not in ("_sidebar.md", "_footer.md"))
         for idx, fpath in enumerate(files, start=1):
-            chapter = fpath.stem.replace("-", " ")
+            text = fpath.read_text(encoding="utf-8")
+            chapter = page_chapter_name(fpath.stem, text)
             if args.chapter and args.chapter.lower() not in chapter.lower():
                 continue
             rel = fpath.relative_to(REPO_ROOT).as_posix() if provider == "local" else fpath.name
-            all_sections.extend(split_markdown_into_leaf_sections(chapter, rel, idx, fpath.read_text(encoding="utf-8")))
+            all_sections.extend(split_markdown_into_leaf_sections(chapter, rel, idx, text))
     elif provider == "azure-wiki":
         wiki = cfg["manual"]["azure_wiki_name"]
         root = cfg["manual"].get("azure_manual_root", "/User Manual")
@@ -2060,7 +2074,11 @@ def main() -> None:
         stream.reconfigure(encoding="utf-8")
     parser = build_parser()
     args = parser.parse_args()
-    COMMANDS[args.cmd](args)
+    try:
+        COMMANDS[args.cmd](args)
+    except (RuntimeError, sqlite3.Error, json.JSONDecodeError, OSError) as exc:
+        print(f"error: {exc}", file=sys.stderr)  # a clear line for the agent, not a traceback
+        sys.exit(1)
 
 
 if __name__ == "__main__":

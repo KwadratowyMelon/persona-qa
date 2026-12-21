@@ -584,6 +584,18 @@ def test_mail_only_goes_to_reserved_domains() -> None:
         assert e.code == 0
 
 
+def test_chapter_name_comes_from_the_page_title() -> None:
+    assert q.page_chapter_name("orders", "```\n# not a title\n```\n# Order Management\n## Add\n") == "Order Management"
+    assert q.page_chapter_name("user-settings", "## Profile\ntext\n") == "User settings"
+
+
+def test_cli_errors_are_one_line_not_a_traceback() -> None:
+    root = use_tmp_repo()
+    shutil.copy(Path(q.__file__), root / "qa/qa_cli.py")
+    r = subprocess.run([sys.executable, str(root / "qa/qa_cli.py"), "sql", "SELECT * FROM no_such_table"], capture_output=True, text=True)
+    assert r.returncode == 1 and r.stderr.startswith("error:") and "Traceback" not in r.stderr, r.stderr
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):
