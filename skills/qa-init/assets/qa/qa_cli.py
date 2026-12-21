@@ -59,6 +59,7 @@ CLAUDE_ALLOW = [
     "Edit(qa/local/*.json)",
     "Edit(qa/local/runs/**)",
     "Edit(qa/roles.json)",
+    "Edit(qa/usecases_md/COVERAGE.md)",  # written by /qa-generate; plain Markdown, never run
     "Bash(python qa/qa_cli.py:*)",
     "Bash(python3 qa/qa_cli.py:*)",
     "Bash(mkdir -p qa/*)",  # not "qa/:*": a ":*" only matches after a space, so that rule never matched a path
