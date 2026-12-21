@@ -33,6 +33,8 @@ Optional arguments (`$ARGUMENTS`):
      python qa/qa_cli.py roles --format json
      python qa/qa_cli.py query --format json --limit 5000
      ```
+     With `--chapter`, pass the same `--chapter "<name>"` to `query` too: other chapters' cases are
+     not needed.
      If the manual implies user personas missing from `qa/roles.json`, add them to `qa/roles.json` first.
 
 2. **Prepare the sections before writing cases.** `manual-sections` splits plain Markdown by
@@ -141,10 +143,12 @@ Optional arguments (`$ARGUMENTS`):
    ```
    This atomically updates git-tracked `qa/usecases/<chapter>.jsonl`, syncs per-user `qa/local/usecases.db` (preserving local `last_tested` timestamps), rebuilds the SQLite FTS5 index, and exports `qa/usecases_md/<chapter>.md` + `qa/usecases_md/INDEX.md`.
 
-6. **Coverage report.** Run `python qa/qa_cli.py stats`, then write `qa/usecases_md/COVERAGE.md`
-   with the Write tool (the only file in `qa/usecases_md/` you write yourself), counting from
-   `python qa/qa_cli.py query --format json --limit 5000`, not from memory, and from **all** sections
-   `manual-sections` returned. Headings, in this order (write `None.` under an empty one, never drop
+6. **Coverage report.** Run `python qa/qa_cli.py stats`, then write the report with the Write tool
+   (the only files in `qa/usecases_md/` you write yourself): `qa/usecases_md/COVERAGE.md` for a run
+   over the whole manual; with `--chapter`, `qa/usecases_md/COVERAGE-<chapter-file-name>.md` (the
+   name of that chapter's `qa/usecases/*.jsonl` file), leaving `COVERAGE.md` and other chapters'
+   reports alone. Count from the same `query` as in step 1, not from memory, and from every
+   section `manual-sections` returned for that scope. Headings, in this order (write `None.` under an empty one, never drop
    a heading):
    1. `## Summary`: chapters, sections, use cases, roles; sections with all four types; `doc-gap`
       cases with their ids; negatives by kind.
