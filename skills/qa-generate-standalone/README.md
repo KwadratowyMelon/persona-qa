@@ -4,7 +4,7 @@ Point your agent at a product manual and get a ready test catalogue: for every s
 of the docs and every user role, realistic **happy-path, edge-case, negative and permission**
 scenarios with preconditions, concrete steps and an observable expected result.
 
-- **Reads the docs you have.** Markdown/MDX folders, PDF manuals (keeps printed section numbers
+- **Reads the docs you have.** Markdown/MDX folders (Docusaurus, Starlight, MkDocs and Hugo includes resolved), PDF manuals (keeps printed section numbers
   and page numbers), Word `.docx`, Confluence and Notion exports, and live Confluence/Notion pages
   if your agent has a connector for them.
 - **Zero setup.** One `SKILL.md`. No database, no scripts, no packages, no pre-approved permissions.
@@ -38,7 +38,7 @@ Input: two real pages of the [Gitea](https://gitea.com/gitea/docs) user docs (Ap
 Output, in [`examples/qa/`](examples/qa/):
 - [`roles.json`](examples/qa/roles.json): five roles inferred from the docs (repository owner,
   collaborator, organization owner, site admin, outside user).
-- 31 use cases across 6 sections, as [JSONL](examples/qa/usecases/protected-tags.jsonl) and
+- 34 use cases across 6 sections, as [JSONL](examples/qa/usecases/protected-tags.jsonl) and
   [Markdown](examples/qa/usecases_md/protected-tags.md). One of them:
 
   > **UC-PROTECTED-TAGS-006 — Regex rule protects semantic-version tags only** (repo-owner, happy_path, P1)
@@ -47,7 +47,7 @@ Output, in [`examples/qa/`](examples/qa/):
   >
   > **Expected**: only `v2.1.0` is rejected; the anchored regex does not match the other two.
 
-- CSV exports of the same 31 cases for [TestRail](examples/qa/export/testrail.csv),
+- CSV exports of the same 34 cases for [TestRail](examples/qa/export/testrail.csv),
   [Xray](examples/qa/export/xray.csv) and [Zephyr Scale](examples/qa/export/zephyr.csv).
 - [`COVERAGE.md`](examples/qa/usecases_md/COVERAGE.md). The first pass wrote 15 cases; the report
   showed what was missing:
