@@ -120,7 +120,13 @@ def load_config() -> dict[str, Any]:
             "azure_iteration_prefix": "sprint-",
             "default_labels": ["qa-ai"],
         },
-        "testing": {"default_count": 5, "cooldown_days": 7},
+        "testing": {
+            "default_count": 5,
+            "cooldown_days": 7,
+            # Reserved for tests (RFC 2606/6761): mail to them never reaches a real person.
+            "safe_email_domains": ["example.com", "example.org", "example.net", "test", "invalid", "localhost"],
+            "mail_catcher": False,  # true only when the app's outgoing mail goes to a catcher (Mailpit, MailHog...)
+        },
         "security_audit": {"exclude_paths": ["tests", "e2e", "__tests__"], "allow_public_issues": False},
     }
     if not CONFIG_FILE.exists():
@@ -264,10 +270,27 @@ CREATE TABLE IF NOT EXISTS local_vulnerabilities (
 """
 
 
+def migrate_db(conn: sqlite3.Connection) -> None:
+    """Add the columns an older persona-qa version did not have, so an upgrade keeps the local test history."""
+    for table, body in re.findall(r"CREATE TABLE IF NOT EXISTS (\w+) \((.*?)\n\);", SCHEMA_SQL, re.S):
+        have = {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}
+        if not have:
+            continue  # created below with the full schema
+        for line in body.strip().splitlines():
+            name, decl = line.strip().rstrip(",").split(" ", 1)
+            if name not in have:
+                # ADD COLUMN cannot add NOT NULL without a default or a key; rows get the default instead.
+                decl = re.sub(r"NOT NULL|PRIMARY KEY|AUTOINCREMENT", "", decl).strip()
+                if "DEFAULT" not in decl and decl.startswith("TEXT"):
+                    decl += " DEFAULT ''"
+                conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {decl}")
+
+
 def open_db() -> sqlite3.Connection:
     LOCAL_DIR.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row
+    migrate_db(conn)
     conn.executescript(SCHEMA_SQL)
     return conn
 
@@ -296,7 +319,9 @@ def write_all_jsonl(records: list[dict[str, Any]]) -> None:
         by_file.setdefault(f"{slugify(r['chapter'])}.jsonl", []).append(r)
     for name, recs in by_file.items():
         recs.sort(key=lambda r: (r["chapter"], r.get("section_number", ""), r["id"]))
-        (USECASES_DIR / name).write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in recs), encoding="utf-8", newline="\n")
+        tmp = USECASES_DIR / (name + ".tmp")
+        tmp.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in recs), encoding="utf-8", newline="\n")
+        os.replace(tmp, USECASES_DIR / name)
     for p in USECASES_DIR.glob("*.jsonl"):
         if p.name not in by_file:
             p.unlink()  # every record moved to another chapter; the old copies would win over the new ones on the next load
@@ -1218,8 +1243,33 @@ def cmd_upsert_uc(args: argparse.Namespace) -> None:
             "updated_at": ts,
         }
 
+    open_db().close()  # fail on a broken local DB before qa/usecases/ is touched
     write_all_jsonl(list(existing_all.values()))
     print(json.dumps({"upserted": len(incoming), "db": sync_db(), "md": export_markdown()}, indent=2))
+
+
+def cmd_delete_uc(args: argparse.Namespace) -> None:
+    """Remove use cases from qa/usecases/. Their test_runs stay, so a use case that comes back gets its history back."""
+    if not (args.id or args.chapter):
+        raise RuntimeError("Give --id and/or --chapter.")
+    ids = {x.strip() for x in (args.id or "").split(",") if x.strip()}
+    chapter = slugify(args.chapter) if args.chapter else None
+    records = load_all_jsonl()
+    keep = [r for r in records if r["id"] not in ids and slugify(r["chapter"]) != chapter]
+    removed = sorted(r["id"] for r in records if r not in keep)
+    open_db().close()
+    write_all_jsonl(keep)
+    print(json.dumps({"removed": removed, "db": sync_db(), "md": export_markdown()}, indent=2))
+
+
+def cmd_mail_check(args: argparse.Namespace) -> None:
+    """Exit 0 only if the app may send mail to this address: a safe domain, or a mail catcher is configured."""
+    t = load_config()["testing"]
+    domain = args.address.rsplit("@", 1)[-1].strip().lower().rstrip(".")
+    safe = [d.lower().lstrip(".") for d in t.get("safe_email_domains", [])]
+    ok = bool(t.get("mail_catcher")) or any(domain == d or domain.endswith("." + d) for d in safe)
+    print(json.dumps({"address": args.address, "domain": domain, "send_allowed": ok}))
+    sys.exit(0 if ok else 3)
 
 
 def build_uc_filter(args: argparse.Namespace) -> tuple[str, list[Any]]:
@@ -1858,6 +1908,13 @@ def build_parser() -> argparse.ArgumentParser:
     pu = sub.add_parser("upsert-uc", help="Upsert use case(s) from JSON/JSONL file or stdin")
     pu.add_argument("--file")
 
+    pdl = sub.add_parser("delete-uc", help="Remove use cases by id and/or chapter (test history is kept)")
+    pdl.add_argument("--id", help="comma-separated ids")
+    pdl.add_argument("--chapter", help="exact chapter name; matched like the file name, so 'Login' = 'login'")
+
+    pmc = sub.add_parser("mail-check", help="May the app send mail to this address? exit 0 yes, 3 no")
+    pmc.add_argument("--address", required=True)
+
     pq = sub.add_parser("query", help="Search use cases via full-text search, filters, or SQL WHERE")
     pq.add_argument("--search", "-s")
     pq.add_argument("--id")
@@ -1972,6 +2029,8 @@ COMMANDS = {
     "stats": cmd_stats,
     "roles": cmd_roles,
     "upsert-uc": cmd_upsert_uc,
+    "delete-uc": cmd_delete_uc,
+    "mail-check": cmd_mail_check,
     "query": cmd_query,
     "sql": cmd_sql,
     "pick": cmd_pick,

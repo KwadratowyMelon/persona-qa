@@ -39,6 +39,15 @@
   "testing": {
     "default_count": 5,
     "cooldown_days": 7,
+    "safe_email_domains": [
+      "example.com",
+      "example.org",
+      "example.net",
+      "test",
+      "invalid",
+      "localhost"
+    ],
+    "mail_catcher": false,
     "generated_tests": {
       "dir": "",
       "run_cwd": ".",
