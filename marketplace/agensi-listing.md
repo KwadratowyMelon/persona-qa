@@ -110,6 +110,10 @@ use_cases:
 > - The tester needs Playwright MCP, a test or staging copy of the app and one test account per role.
 >   Captchas, two-factor sign-in and third-party single sign-on stop it at sign-in.
 > - Web apps only. It is an agent, not a test suite: review its reports before acting on them.
+>   Steps that need another tool (`git push`, `curl`) are reported as blocked, not run.
+> - A run of 10 test cases took 2–6 minutes and $0.86–1.30 with Claude Sonnet 5.5 at API prices.
+>   Allow the `mcp__playwright__*` tools for the session first, or every click asks for permission.
+> - GitHub Issues get the screenshots' local paths, because `gh` cannot upload images.
 > - It works on local files. A wiki, Confluence space or Notion workspace must be exported first,
 >   unless your agent has a read connector for it.
 > - Scanned PDFs are slow and less reliable. Tables in PDFs may lose their layout.
@@ -179,9 +183,17 @@ downloads code. Agensi rejects skills that fetch code from outside the ZIP.
   3. make the store version clearly better (a skill pack, extra formats) and keep the repo version
      as it is.
 - **Not yet tested:**
-  - the tester on a real app other than the demo app (one run on the demo app found 8 of 8
-    planted bugs), and with the GitHub Issues tracker;
+  - the first-run conversation in an interactive session (the `claude -p` path, which writes the
+    config with empty passwords and stops, is tested);
   - importing the CSV files into a live TestRail, Xray or Zephyr instance;
   - a Notion Markdown & CSV export.
+- **Tested end to end from the ZIP** (2026-12-22), with both skills installed from
+  `qa-tester-pack.zip` in clean projects:
+  - generator on the demo app's manual: 50 test cases for 5 roles;
+  - tester, two runs of 10 on the demo app: different cases in run 2, 6 distinct bugs, and repeat
+    sightings added to the existing reports instead of new ones;
+  - tester on a local Gitea 1.22 with the generator's Gitea example: 10 cases, 3 plausible
+    low/medium bugs, cases that need `git push` reported as blocked;
+  - GitHub Issues on a private throwaway repo: label created, 4 issues filed.
 - **Review:** an automated scan, an AI review, then a person approves. It takes from a few hours
   to 48 hours.
