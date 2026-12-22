@@ -1,0 +1,71 @@
+<template>
+  <style>
+    #root { position: absolute; inset: 0; }
+    .lbl { position: absolute; left: 160px; top: 82px; font: 800 50px/1.1 var(--font-display); letter-spacing: -0.02em; }
+    .lbl span { display: inline-block; margin-right: 0.24em; color: var(--faint); }
+    .path { position: absolute; left: 300px; top: 195px; font: 500 28px/30px var(--font-mono); color: var(--accent); white-space: pre; }
+    #ts-body { position: absolute; inset: 0; }
+    #ts-shot { position: absolute; left: 216px; top: 262px; width: 1260px; height: 715px; overflow: hidden; border: 1px solid var(--line); border-radius: 10px; }
+    .ts-img { position: absolute; left: -170px; top: -110px; width: 1600px; }
+    .ts-box { position: absolute; border: 4px solid var(--gap); border-radius: 8px; }
+    .ts-tag { position: absolute; padding: 4px 16px; background: var(--gap); border-radius: 8px; font: 700 30px/40px var(--font-display); color: #fff; white-space: nowrap; }
+    .ts-card {
+      position: absolute; left: 1140px; top: 300px; width: 580px; padding: 30px 34px; background: #fff;
+      border: 1px solid var(--line); border-radius: 16px; box-shadow: 0 24px 60px rgba(23, 24, 28, 0.16);
+    }
+    .ts-id { font: 600 28px/36px var(--font-mono); color: var(--muted); }
+    .ts-sev { display: inline-block; margin-left: 12px; padding: 0 14px; border-radius: 18px; background: var(--gap); color: #fff; font: 700 28px/36px var(--font-display); }
+    .ts-t { margin-top: 14px; font: 800 34px/42px var(--font-display); color: var(--ink); }
+    .ts-h { margin-top: 18px; font: 700 28px/34px var(--font-display); color: var(--muted); }
+    .ts-x { font: 500 28px/38px var(--font-display); color: var(--ink); }
+  </style>
+  <div id="root" data-composition-id="test" data-width="1920" data-height="1080">
+    <div id="ts-label" class="lbl"><span>Then</span><span>it</span><span>tests</span><span>the</span><span>app</span><span>as</span><span>each</span><span>role</span></div>
+    <div id="ts-body">
+      <div id="ts-cmd" class="path">/test-app-as-users --count 10</div>
+      <div id="ts-shot" data-layout-allow-overflow>
+        <img id="ts-img1" class="ts-img" src="assets/order-total.png" alt="Order 1009 as the operator: total 98.00 and an Approve button" />
+        <img id="ts-img2" class="ts-img" src="assets/order-approved.png" alt="Order 1009 after the operator pressed Approve: Order approved." />
+      </div>
+      <div id="ts-box1" class="ts-box" style="left: 728px; top: 830px; width: 110px; height: 58px"></div>
+      <div id="ts-tag1" class="ts-tag" style="left: 860px; top: 838px">Expected 90.00</div>
+      <div id="ts-box2" class="ts-box" style="left: 238px; top: 898px; width: 122px; height: 64px"></div>
+      <div id="ts-tag2" class="ts-tag" style="left: 384px; top: 910px">Operator: not allowed</div>
+      <div id="ts-box3" class="ts-box" style="left: 238px; top: 398px; width: 1216px; height: 64px"></div>
+      <div id="ts-card1" class="ts-card" data-layout-allow-overlap>
+        <div class="ts-id">BUG-0001<span class="ts-sev">2 - High</span></div>
+        <div class="ts-t">Total applies the discount to one unit only when quantity is above 1</div>
+        <div class="ts-h">Actual</div><div class="ts-x">Total shows 98.00</div>
+        <div class="ts-h">Expected</div><div class="ts-x">Total 90.00, as the manual says</div>
+      </div>
+      <div id="ts-card2" class="ts-card" data-layout-allow-overlap>
+        <div class="ts-id">BUG-0002<span class="ts-sev">2 - High</span></div>
+        <div class="ts-t">Operator sees the Approve button and can approve an order</div>
+        <div class="ts-h">No use case asked for this</div>
+      </div>
+    </div>
+  </div>
+  <script>
+    const tl = gsap.timeline({ paused: true });
+    tl.fromTo("#ts-label span", { color: "#b9bbc1" }, { color: "#17181c", duration: 0.1, stagger: 0.06, ease: "none" }, 0.1);
+    tl.fromTo("#ts-cmd", { clipPath: "inset(0 100% 0 0)" }, { clipPath: "inset(0 0% 0 0)", duration: 0.6, ease: "steps(29)" }, 0.1);
+    tl.fromTo("#ts-shot", { opacity: 0, filter: "blur(8px)", scale: 1.03 }, { opacity: 1, filter: "blur(0px)", scale: 1, duration: 0.45, ease: "expo.out" }, 0.4);
+    tl.fromTo("#ts-img2", { opacity: 0 }, { opacity: 0, duration: 0.01 }, 0);
+    tl.fromTo(".ts-box", { opacity: 0, scale: 1.25 }, { opacity: 0, scale: 1.25, duration: 0.01 }, 0);
+    tl.fromTo(".ts-tag, .ts-card", { opacity: 0 }, { opacity: 0, duration: 0.01 }, 0);
+    // the total is wrong
+    tl.to("#ts-box1", { opacity: 1, scale: 1, duration: 0.3, ease: "expo.out" }, 1.0);
+    tl.fromTo("#ts-tag1", { opacity: 0, x: -14 }, { opacity: 1, x: 0, duration: 0.3, ease: "expo.out" }, 1.2);
+    tl.fromTo("#ts-card1", { opacity: 0, x: 60 }, { opacity: 1, x: 0, duration: 0.5, ease: "expo.out" }, 1.8);
+    tl.to(["#ts-card1", "#ts-tag1", "#ts-box1"], { opacity: 0, filter: "blur(6px)", duration: 0.2, ease: "power2.in" }, 5.2);
+    // the operator should not see Approve, presses it, and it works
+    tl.to("#ts-box2", { opacity: 1, scale: 1, duration: 0.3, ease: "expo.out" }, 5.45);
+    tl.fromTo("#ts-tag2", { opacity: 0, x: -14 }, { opacity: 1, x: 0, duration: 0.3, ease: "expo.out" }, 5.6);
+    tl.to(["#ts-box2", "#ts-tag2"], { opacity: 0, duration: 0.15 }, 7.0);
+    tl.to("#ts-img2", { opacity: 1, duration: 0.2 }, 7.05);
+    tl.to("#ts-box3", { opacity: 1, scale: 1, duration: 0.3, ease: "expo.out" }, 7.25);
+    tl.fromTo("#ts-card2", { opacity: 0, x: 60 }, { opacity: 1, x: 0, duration: 0.5, ease: "expo.out" }, 7.45);
+    tl.to(["#ts-label", "#ts-body"], { opacity: 0, filter: "blur(8px)", duration: 0.2, ease: "power2.in" }, 10.25);
+    window.__timelines["test"] = tl;
+  </script>
+</template>

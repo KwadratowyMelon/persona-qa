@@ -1,0 +1,80 @@
+<template>
+  <style>
+    #root { position: absolute; inset: 0; }
+    .lbl { position: absolute; left: 160px; top: 82px; font: 800 50px/1.1 var(--font-display); letter-spacing: -0.02em; }
+    .lbl span { display: inline-block; margin-right: 0.24em; color: var(--faint); }
+    .path { position: absolute; left: 300px; top: 195px; font: 500 28px/30px var(--font-mono); color: var(--muted); white-space: nowrap; }
+    #cv-body { position: absolute; inset: 0; }
+    .cv-pass { position: absolute; left: 216px; top: 280px; font: 800 32px/40px var(--font-display); white-space: nowrap; }
+    #cv-pass1 { color: var(--gap); }
+    #cv-pass2 { color: var(--accent); }
+    .cv-row { position: absolute; left: 216px; width: 1488px; border-bottom: 1px solid var(--line); }
+    .cv-c { position: absolute; top: 0; text-align: center; white-space: nowrap; overflow: hidden; }
+    .cv-hd .cv-c { font: 500 28px/56px var(--font-mono); color: var(--muted); }
+    .cv-bd .cv-c { font: 800 48px/84px var(--font-display); color: var(--ink); height: 84px; }
+    .cv-bd .cv-sec { text-align: left; font: 600 32px/84px var(--font-display); }
+    .cv-bd .cv-num { text-align: left; font: 700 32px/84px var(--font-mono); color: var(--accent); }
+    .cv-v { position: absolute; left: 0; right: 0; top: 0; }
+    .cv-old { color: var(--gap); }
+    #cv-q { position: absolute; left: 216px; top: 650px; width: 1488px; padding: 30px 40px; background: var(--ground); border-radius: 18px; }
+    #cv-q-l { font: 700 28px/36px var(--font-display); color: var(--accent); }
+    #cv-q-t { margin-top: 8px; font: 700 40px/52px var(--font-display); color: var(--ink); }
+  </style>
+  <div id="root" data-composition-id="coverage" data-width="1920" data-height="1080">
+    <div id="cv-label" class="lbl"><span>The</span><span>coverage</span><span>report</span><span>finds</span><span>gaps</span></div>
+    <div id="cv-body">
+      <div class="path">qa/usecases_md/COVERAGE.md</div>
+      <div id="cv-pass1" class="cv-pass">First pass · 15 cases</div>
+      <div id="cv-pass2" class="cv-pass">Second pass · 34 cases</div>
+      <div class="cv-row cv-hd" style="top: 350px; height: 56px">
+        <div class="cv-c" style="left: 0; width: 90px; text-align: left">#</div>
+        <div class="cv-c" style="left: 90px; width: 560px; text-align: left">Section</div>
+        <div class="cv-c" style="left: 650px; width: 200px">happy_path</div>
+        <div class="cv-c" style="left: 850px; width: 200px">edge_case</div>
+        <div class="cv-c" style="left: 1050px; width: 200px">negative</div>
+        <div class="cv-c" style="left: 1250px; width: 238px">permissions</div>
+      </div>
+      <div class="cv-row cv-bd" style="top: 406px; height: 84px">
+        <div class="cv-c cv-num" style="left: 0; width: 90px">1.1</div>
+        <div class="cv-c cv-sec" style="left: 90px; width: 560px">Setting up protected tags</div>
+        <div class="cv-c" style="left: 650px; width: 200px">1</div>
+        <div class="cv-c" style="left: 850px; width: 200px">2</div>
+        <div class="cv-c" style="left: 1050px; width: 200px"><span class="cv-v cv-old">0</span><span class="cv-v cv-new">2</span></div>
+        <div class="cv-c" style="left: 1250px; width: 238px"><span class="cv-v">2</span><span class="cv-v cv-new">3</span></div>
+      </div>
+      <div class="cv-row cv-bd" style="top: 490px; height: 84px">
+        <div class="cv-c cv-num" style="left: 0; width: 90px">2.1</div>
+        <div class="cv-c cv-sec" style="left: 90px; width: 560px">When you block a user</div>
+        <div class="cv-c" style="left: 650px; width: 200px"><span class="cv-v cv-old">0</span><span class="cv-v cv-new">1</span></div>
+        <div class="cv-c" style="left: 850px; width: 200px">2</div>
+        <div class="cv-c" style="left: 1050px; width: 200px"><span class="cv-v cv-old">0</span><span class="cv-v cv-new">2</span></div>
+        <div class="cv-c" style="left: 1250px; width: 238px"><span class="cv-v cv-old">0</span><span class="cv-v cv-new">1</span></div>
+      </div>
+      <div id="cv-q">
+        <div id="cv-q-l">Question the docs leave open</div>
+        <div id="cv-q-t">Does a rule with empty allowed users also block the repository owner?</div>
+      </div>
+    </div>
+  </div>
+  <script>
+    const tl = gsap.timeline({ paused: true });
+    tl.fromTo("#cv-label span", { color: "#b9bbc1" }, { color: "#17181c", duration: 0.1, stagger: 0.08, ease: "none" }, 0.1);
+    tl.fromTo("#cv-body .path", { opacity: 0 }, { opacity: 1, duration: 0.2 }, 0.05);
+    tl.fromTo("#cv-pass1", { opacity: 0, y: 0 }, { opacity: 1, duration: 0.25 }, 0.2);
+    tl.fromTo("#cv-pass2", { opacity: 0, y: 24 }, { opacity: 0, y: 24, duration: 0.01 }, 0);
+    tl.fromTo(".cv-row", { opacity: 0, y: 14 }, { opacity: 1, y: 0, duration: 0.4, stagger: 0.08, ease: "expo.out" }, 0.3);
+    tl.fromTo(".cv-new", { opacity: 0, y: 84 }, { opacity: 0, y: 84, duration: 0.01 }, 0);
+    // the gaps sit on screen, then the second pass rolls the numbers up
+    tl.to("#cv-pass1", { opacity: 0, y: -24, duration: 0.2, ease: "power3.in" }, 2.0);
+    tl.to("#cv-pass2", { opacity: 1, y: 0, duration: 0.4, ease: "expo.out" }, 2.22);
+    document.querySelectorAll("#cv-body .cv-new").forEach((el, i) => {
+      const old = el.previousElementSibling;
+      const t = 2.2 + i * 0.1;
+      tl.to(old, { y: -84, opacity: 0, duration: 0.3, ease: "power3.in" }, t);
+      tl.to(el, { y: 0, opacity: 1, duration: 0.4, ease: "expo.out" }, t + 0.12);
+    });
+    tl.fromTo("#cv-q", { opacity: 0, filter: "blur(8px)", y: 20 }, { opacity: 1, filter: "blur(0px)", y: 0, duration: 0.4, ease: "expo.out" }, 3.2);
+    tl.to(["#cv-label", "#cv-body"], { opacity: 0, filter: "blur(8px)", duration: 0.2, ease: "power2.in" }, 6.15);
+    window.__timelines["coverage"] = tl;
+  </script>
+</template>

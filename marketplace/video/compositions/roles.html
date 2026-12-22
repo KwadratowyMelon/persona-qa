@@ -1,0 +1,37 @@
+<template>
+  <style>
+    #root { position: absolute; inset: 0; }
+    .lbl { position: absolute; left: 160px; top: 82px; font: 800 50px/1.1 var(--font-display); letter-spacing: -0.02em; }
+    .lbl span { display: inline-block; margin-right: 0.24em; color: var(--faint); }
+    .path { position: absolute; left: 300px; top: 195px; font: 500 28px/30px var(--font-mono); color: var(--muted); white-space: nowrap; }
+    #rl-body { position: absolute; inset: 0; }
+    .rl-row { position: absolute; left: 216px; width: 1488px; height: 112px; border-bottom: 1px solid var(--line); }
+    .rl-t { position: absolute; left: 0; top: 14px; font: 800 40px/48px var(--font-display); color: var(--ink); white-space: nowrap; }
+    .rl-a { position: absolute; left: 0; top: 66px; font: 400 28px/34px var(--font-mono); color: var(--muted); white-space: nowrap; }
+    #rl-forbid {
+      position: absolute; left: 940px; top: 28px; padding: 6px 20px; border: 2px solid var(--gap); border-radius: 10px;
+      font: 600 28px/40px var(--font-display); color: var(--gap); white-space: nowrap;
+    }
+  </style>
+  <div id="root" data-composition-id="roles" data-width="1920" data-height="1080">
+    <div id="rl-label" class="lbl"><span>5</span><span>roles,</span><span>inferred</span><span>from</span><span>the</span><span>docs</span></div>
+    <div id="rl-body">
+      <div class="path">qa/roles.json</div>
+      <div class="rl-row" style="top: 270px"><div class="rl-t">Repository Owner</div><div class="rl-a">repo-owner@example.com</div></div>
+      <div class="rl-row" style="top: 412px"><div class="rl-t">Collaborator (write access)</div><div class="rl-a">collaborator@example.com</div>
+        <div id="rl-forbid">forbidden: Change repository settings</div></div>
+      <div class="rl-row" style="top: 554px"><div class="rl-t">Organization Owner</div><div class="rl-a">org-owner@example.com</div></div>
+      <div class="rl-row" style="top: 696px"><div class="rl-t">Site Administrator</div><div class="rl-a">site-admin@example.com</div></div>
+      <div class="rl-row" style="top: 838px"><div class="rl-t">Outside User</div><div class="rl-a">outside-user@example.com</div></div>
+    </div>
+  </div>
+  <script>
+    const tl = gsap.timeline({ paused: true });
+    tl.fromTo("#rl-label span", { color: "#b9bbc1" }, { color: "#17181c", duration: 0.1, stagger: 0.07, ease: "none" }, 0.1);
+    tl.fromTo("#rl-body .path", { opacity: 0 }, { opacity: 1, duration: 0.2 }, 0.05);
+    tl.fromTo(".rl-row", { opacity: 0, x: -30, filter: "blur(6px)" }, { opacity: 1, x: 0, filter: "blur(0px)", duration: 0.45, stagger: 0.08, ease: "expo.out" }, 0.15);
+    tl.fromTo("#rl-forbid", { opacity: 0, scale: 0.9 }, { opacity: 1, scale: 1, duration: 0.35, ease: "back.out(1.4)" }, 1.4);
+    tl.to(["#rl-label", "#rl-body"], { opacity: 0, filter: "blur(8px)", duration: 0.2, ease: "power2.in" }, 3.35);
+    window.__timelines["roles"] = tl;
+  </script>
+</template>

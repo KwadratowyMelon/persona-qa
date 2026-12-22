@@ -1,0 +1,31 @@
+<template>
+  <style>
+    #root { position: absolute; inset: 0; }
+    #en-title {
+      position: absolute; left: 0; right: 0; top: 380px; text-align: center;
+      font: 900 132px/1.05 var(--font-display); letter-spacing: -0.04em; color: var(--ink);
+    }
+    #en-title span { display: inline-block; margin: 0 0.12em; }
+    #en-title .en-acc { color: var(--accent); }
+    #en-cmd {
+      position: absolute; left: 50%; top: 570px; padding: 20px 40px; background: #fff;
+      border: 1px solid var(--line); border-radius: 16px; white-space: nowrap;
+      font: 500 46px/56px var(--font-mono); color: var(--ink);
+    }
+    .en-c2 { position: absolute; left: 50%; top: 700px; padding: 20px 40px; background: #fff; border: 1px solid var(--line); border-radius: 16px; white-space: nowrap; font: 500 46px/56px var(--font-mono); }
+    .en-c2 b { font-weight: 500; color: var(--accent); }
+    #en-cmd b { font-weight: 500; color: var(--accent); }
+  </style>
+  <div id="root" data-composition-id="end" data-width="1920" data-height="1080">
+    <div id="en-title"><span>QA</span><span class="en-acc">Tester</span><span>Pack</span></div>
+    <div id="en-cmd"><b>/docs-to-test-cases</b> docs/manual</div>
+    <div id="en-cmd2" class="en-c2"><b>/test-app-as-users</b></div>
+  </div>
+  <script>
+    const tl = gsap.timeline({ paused: true });
+    tl.fromTo("#en-title span", { opacity: 0, filter: "blur(8px)" }, { opacity: 1, filter: "blur(0px)", duration: 0.2, stagger: 0.1, ease: "power4.out" }, 0.25);
+    tl.fromTo("#en-cmd", { xPercent: -50, opacity: 0, y: 20 }, { xPercent: -50, opacity: 1, y: 0, duration: 0.5, ease: "expo.out" }, 0.8);
+    tl.fromTo("#en-cmd2", { xPercent: -50, opacity: 0, y: 20 }, { xPercent: -50, opacity: 1, y: 0, duration: 0.5, ease: "expo.out" }, 1.0);
+    window.__timelines["end"] = tl;
+  </script>
+</template>

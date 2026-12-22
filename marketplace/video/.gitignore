@@ -1,0 +1,6 @@
+out/
+renders/
+.hyperframes/
+node_modules/
+.thumbnails/
+.impeccable/
