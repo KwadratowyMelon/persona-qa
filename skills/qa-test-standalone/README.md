@@ -74,6 +74,9 @@ and real docs are harder.
 - Web apps only, through a browser. No native mobile or desktop apps, and no API-only testing.
 - It needs test accounts, one per role, on a test or staging copy of the app.
 - Captchas, two-factor sign-in and single sign-on through a third party stop it at the sign-in step.
+- Steps that need another tool than the browser (`git push`, `curl`, an API client) are recorded as
+  blocked, not run.
+- GitHub Issues get the screenshots' local paths, not the images: `gh` cannot upload them.
 - Results depend on the use cases and the docs. It checks what they say, and it notices only
   some of what they leave out.
 - It is an agent, not a test suite: two runs of the same use cases can take different paths and

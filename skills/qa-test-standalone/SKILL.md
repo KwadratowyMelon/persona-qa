@@ -1,6 +1,6 @@
 ---
 name: qa-test-standalone
-description: "Test a running web app the way its real users would: sign in as each role in a real browser (Playwright MCP), work through QA use cases from qa/usecases/*.jsonl, and file deduplicated bug reports with steps, expected vs actual and a screenshot, as Markdown files or GitHub Issues. It also notices permission leaks and undocumented features while it clicks. Reads the output of qa-generate-standalone. No database, no CLI. Use when asked to test the app, run the use cases, or do QA as a user."
+description: "Test a running web app the way its real users would: sign in as each role in a real browser (Playwright MCP), work through QA use cases from qa/usecases/*.jsonl, and file deduplicated bug reports with steps, expected vs actual and a screenshot, as Markdown files or GitHub Issues. It also notices permission leaks and undocumented features while it clicks. Reads the output of qa-generate-standalone. No database and no setup script. Use when asked to test the app, run the use cases, or do QA as a user."
 ---
 
 # Test the app as its users (`/qa-test-standalone`)
@@ -69,7 +69,8 @@ Arguments (`$ARGUMENTS`, all optional):
    ```
 
    - `accounts` maps each role id to a test account on that environment. A role without an entry
-     uses its `test_account` and `default_password`, if the config has one.
+     uses its `test_account` and `default_password`, if the config has one. A role for visitors who
+     are not signed in needs no account.
    - `login.notes` is for anything a person would need to know about signing in, such as "the
      e-mail field is labelled Username" or "dismiss the cookie banner first".
    - `tracker.provider` is `local` (Markdown files in `qa/bugs/`) or `github` (GitHub Issues via the
@@ -83,6 +84,11 @@ Arguments (`$ARGUMENTS`, all optional):
    `.gitignore` and stop, telling the user which values to fill in.
 4. **Run folder.** Take the run id `run_ts` = local time as `YYYYMMDD-HHMMSS`. Create
    `qa/runs/<run_ts>/` for this run's screenshots and summary.
+
+**Times.** Read every time you write (`run_ts`, `tested_at`, **Found**, **Re-confirmed**) from the
+clock with a shell command, for example `date +%Y%m%d-%H%M%S` and `date -Iseconds`, or
+`python -c "import datetime; print(datetime.datetime.now().astimezone().isoformat(timespec='seconds'))"`.
+Never estimate a time.
 
 ## 2. Pick the use cases
 
@@ -108,11 +114,15 @@ Work through them in an order that saves sign-ins: group them by account.
 1. **Become the persona.** Read the role's `persona`, `allowed` and `forbidden`, and the use case's
    preconditions, steps and expected result. Read the section of the docs at `doc_path`, if the
    file exists, so you know what the app is supposed to do.
-2. **Sign in as the role's account.** Sign out first if another account is signed in. If sign-in
+2. **Sign in as the role's account.** Sign out first if another account is signed in. For a role
+   that is not signed in, sign out and stay signed out. If sign-in
    fails, try once more. If it still fails, record the run as `blocked` ("sign-in failed for <role>")
    and skip the role's other use cases in this run.
 3. **Meet the preconditions** through the app itself (create the record the steps need, for
    example). If one cannot be met, the run is `blocked`. Do not count it as a bug.
+   You test through the browser. A step that needs another tool (`git push`, `curl`, an API
+   client, a mobile app) makes the run `blocked` with the note "needs <tool>, not a browser step".
+   Do not let a browser-only check stand in for it and call the case `pass`.
 4. **Do the steps like an observant person.** Use the visible UI: labels, buttons and menus, not URLs
    you guess. Read the page with `browser_snapshot` after each action. Take a screenshot when the
    layout matters. Watch for:
@@ -192,7 +202,8 @@ One defect, one report. Two defects in one use case are two reports. Before fili
    **GitHub:** write the same body to `qa/runs/<run_ts>/<UC-ID>-bug.md` and run
    `gh issue create --title "<title>" --body-file qa/runs/<run_ts>/<UC-ID>-bug.md --label <label>`.
    A missing label is created with `gh label create <label>`. Screenshots cannot be uploaded this
-   way: the body gives their paths.
+   way. Under **Screenshots** write "Saved by the tester in its working copy, not attached:" and
+   the paths, so a reader on GitHub knows where they are.
 4. Put the bug id (or issue number) in the use case's `bugs` in the history line.
 
 ## 5. Summary
