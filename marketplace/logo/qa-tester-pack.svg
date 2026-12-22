@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <title>QA Tester Pack</title>
+  <rect width="512" height="512" fill="#2f5bea"/>
+  <!-- browser window -->
+  <rect x="68" y="88" width="376" height="336" rx="40" fill="#fff"/>
+  <path d="M68 156V128a40 40 0 0 1 40-40h296a40 40 0 0 1 40 40v28z" fill="#17181c"/>
+  <g fill="#fff"><circle cx="112" cy="122" r="11"/><circle cx="146" cy="122" r="11"/><circle cx="180" cy="122" r="11"/></g>
+  <!-- bug -->
+  <g fill="none" stroke="#d9480f" stroke-width="17" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M206 266l-38-14v-24M306 266l38-14v-24M200 302h-46M312 302h46M208 336l-38 16v22M304 336l38 16v22M236 208l-16-22M276 208l16-22"/>
+  </g>
+  <path d="M212 244a44 44 0 0 1 88 0z" fill="#d9480f"/>
+  <path d="M200 258h112v46a56 78 0 0 1-112 0z" fill="#d9480f"/>
+  <path d="M256 262v112" stroke="#fff" stroke-width="10"/>
+</svg>
