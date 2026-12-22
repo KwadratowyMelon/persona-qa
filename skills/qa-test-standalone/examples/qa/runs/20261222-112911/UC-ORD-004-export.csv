@@ -1,0 +1,13 @@
+﻿Order,Customer,Date,Status,Total
+1001,Maple Bakery,2026-11-03,Shipped,100.00
+1002,Northwind Cafe,2026-11-09,Approved,84.00
+1003,O'Brien Garage,2026-11-12,Open,247.50
+1004,Harbor Books,2026-11-17,Approved,70.00
+1005,Sunny Dental,2026-11-20,Approved,1140.00
+1006,Green Florist,2026-11-24,Open,9.00
+1007,Atlas Gym,2026-12-01,Shipped,960.00
+1008,Pine Hotel,2026-12-04,Open,480.00
+1009,QA Discount Co,2026-12-22,Approved,98.00
+1010,QA Quantity Co,2026-12-22,Open,0.00
+1011,QA Quantity Co,2026-12-22,Open,-10.00
+1012,QA Quantity Co,2026-12-22,Open,10000.00
