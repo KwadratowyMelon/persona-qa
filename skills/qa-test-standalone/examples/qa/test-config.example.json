@@ -1,0 +1,41 @@
+{
+  "base_url": "http://127.0.0.1:8771",
+  "login": {
+    "path": "/login",
+    "notes": ""
+  },
+  "accounts": {
+    "viewer": {
+      "username": "viewer@example.com",
+      "password": "<test password>"
+    },
+    "operator": {
+      "username": "operator@example.com",
+      "password": "<test password>"
+    },
+    "supervisor": {
+      "username": "supervisor@example.com",
+      "password": "<test password>"
+    },
+    "admin": {
+      "username": "admin@example.com",
+      "password": "<test password>"
+    }
+  },
+  "count": 10,
+  "cooldown_days": 7,
+  "safe_email_domains": [
+    "example.com",
+    "example.org",
+    "example.net",
+    "test",
+    "invalid",
+    "localhost"
+  ],
+  "tracker": {
+    "provider": "local",
+    "github_repo": "",
+    "label": "qa-ai"
+  },
+  "ignored_console_patterns": []
+}

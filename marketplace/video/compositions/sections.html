@@ -1,0 +1,70 @@
+<template>
+  <style>
+    #root { position: absolute; inset: 0; }
+    .lbl { position: absolute; left: 160px; top: 82px; font: 800 50px/1.1 var(--font-display); letter-spacing: -0.02em; }
+    .lbl span { display: inline-block; margin-right: 0.24em; color: var(--faint); }
+    .path { position: absolute; left: 300px; top: 195px; font: 500 28px/30px var(--font-mono); color: var(--muted); white-space: nowrap; }
+    #sc-body { position: absolute; inset: 0; }
+    #sc-md { position: absolute; left: 216px; top: 280px; width: 800px; }
+    .sc-ln { position: absolute; left: 0; height: 44px; font: 400 28px/44px var(--font-mono); color: var(--ink); white-space: pre; }
+    .sc-h { font-weight: 700; color: var(--accent); }
+    .sc-hl { position: absolute; left: -10px; height: 44px; background: rgba(47, 91, 234, 0.12); border-radius: 6px; transform-origin: 0 50%; }
+    .sc-grp { position: absolute; left: 1050px; font: 800 30px/40px var(--font-display); color: var(--ink); white-space: nowrap; }
+    .sc-it { position: absolute; left: 1050px; height: 44px; font: 600 28px/44px var(--font-display); color: var(--ink); white-space: nowrap; }
+    .sc-it b { display: inline-block; width: 78px; font: 700 28px/44px var(--font-mono); color: var(--accent); }
+  </style>
+  <div id="root" data-composition-id="sections" data-width="1920" data-height="1080">
+    <div id="sc-label" class="lbl"><span>Split</span><span>into</span><span>the</span><span>smallest</span><span>sections</span></div>
+    <div id="sc-body">
+      <div id="sc-p1" class="path">docs/usage/access-control/protected-tags.md</div>
+      <div id="sc-p2" class="path">docs/usage/access-control/blocking-users.md</div>
+      <div id="sc-md">
+        <div id="sc-hl0" class="sc-hl" style="top: 0px; width: 290px"></div>
+        <div id="sc-hl1" class="sc-hl" style="top: 176px; width: 490px"></div>
+        <div id="sc-hl2" class="sc-hl" style="top: 440px; width: 440px"></div>
+        <div class="sc-ln sc-h" style="top: 0px"># Protected tags</div>
+        <div class="sc-ln" style="top: 44px">Protected tags allow control over who has</div>
+        <div class="sc-ln" style="top: 88px">permission to create or update Git tags.</div>
+        <div class="sc-ln sc-h" style="top: 176px">## Setting up protected tags</div>
+        <div class="sc-ln" style="top: 220px">1. Go to the repository’s Settings > Tags page.</div>
+        <div class="sc-ln" style="top: 264px">1. Type a pattern to match a name.</div>
+        <div class="sc-ln" style="top: 308px">1. Choose the allowed users and/or teams.</div>
+        <div class="sc-ln" style="top: 352px">1. Select Save to save the configuration.</div>
+        <div class="sc-ln sc-h" style="top: 440px">## Pattern protected tags</div>
+        <div class="sc-ln" style="top: 484px">The pattern uses glob or regular expressions</div>
+        <div class="sc-ln" style="top: 528px">to match a tag name.</div>
+      </div>
+      <div id="sc-g1" class="sc-grp" style="top: 286px">Protected tags</div>
+      <div id="sc-i0" class="sc-it" style="top: 338px"><b>1.0</b>(Overview)</div>
+      <div id="sc-i1" class="sc-it" style="top: 390px"><b>1.1</b>Setting up protected tags</div>
+      <div id="sc-i2" class="sc-it" style="top: 442px"><b>1.2</b>Pattern protected tags</div>
+      <div id="sc-g2" class="sc-grp" style="top: 536px">Blocking a user</div>
+      <div id="sc-i3" class="sc-it" style="top: 588px"><b>2.0</b>(Overview)</div>
+      <div id="sc-i4" class="sc-it" style="top: 640px"><b>2.1</b>When you block a user</div>
+      <div id="sc-i5" class="sc-it" style="top: 692px"><b>2.2</b>When you block a user, the user cannot</div>
+    </div>
+  </div>
+  <script>
+    const tl = gsap.timeline({ paused: true });
+    tl.fromTo("#sc-label span", { color: "#b9bbc1" }, { color: "#17181c", duration: 0.1, stagger: 0.08, ease: "none" }, 0.1);
+    tl.fromTo("#sc-p1", { opacity: 0 }, { opacity: 1, duration: 0.2 }, 0.05);
+    tl.fromTo("#sc-p2", { opacity: 0 }, { opacity: 0, duration: 0.01 }, 0);
+    tl.fromTo("#sc-md .sc-ln", { opacity: 0, filter: "blur(4px)" }, { opacity: 1, filter: "blur(0px)", duration: 0.2, stagger: 0.035, ease: "power2.out" }, 0.1);
+    tl.fromTo("#sc-g1", { opacity: 0 }, { opacity: 1, duration: 0.25 }, 0.7);
+    // each heading lights up, then its section number flies to the list
+    const hY = [280, 456, 720], iY = [338, 390, 442];
+    [0, 1, 2].forEach((k) => {
+      const t = 0.9 + k * 0.6;
+      tl.fromTo("#sc-hl" + k, { scaleX: 0 }, { scaleX: 1, duration: 0.25, ease: "expo.out" }, t);
+      tl.fromTo("#sc-i" + k, { x: 216 - 1050, y: hY[k] - iY[k], opacity: 0, filter: "blur(6px)" },
+        { x: 0, y: 0, opacity: 1, filter: "blur(0px)", duration: 0.5, ease: "expo.out" }, t + 0.15);
+    });
+    tl.to("#sc-p1", { opacity: 0, duration: 0.15 }, 2.9);
+    tl.to("#sc-p2", { opacity: 1, duration: 0.15 }, 3.0);
+    tl.to("#sc-md", { opacity: 0.3, duration: 0.3, ease: "power2.inOut" }, 2.9);
+    tl.fromTo("#sc-g2", { opacity: 0, y: 16 }, { opacity: 1, y: 0, duration: 0.35, ease: "expo.out" }, 3.05);
+    tl.fromTo(["#sc-i3", "#sc-i4", "#sc-i5"], { opacity: 0, y: 16 }, { opacity: 1, y: 0, duration: 0.35, stagger: 0.12, ease: "expo.out" }, 3.2);
+    tl.to(["#sc-label", "#sc-body"], { opacity: 0, filter: "blur(8px)", duration: 0.2, ease: "power2.in" }, 5.75);
+    window.__timelines["sections"] = tl;
+  </script>
+</template>

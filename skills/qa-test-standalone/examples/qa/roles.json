@@ -1,0 +1,59 @@
+{
+  "roles": [
+    {
+      "id": "viewer",
+      "title": "Viewer",
+      "test_account": "viewer@example.com",
+      "persona": "Looks up orders to answer customer questions.",
+      "allowed": [
+        "See orders"
+      ],
+      "forbidden": [
+        "Create orders and add notes",
+        "Approve orders and export the list",
+        "Delete orders"
+      ]
+    },
+    {
+      "id": "operator",
+      "title": "Operator",
+      "test_account": "operator@example.com",
+      "persona": "Enters new orders and notes all day.",
+      "allowed": [
+        "See orders",
+        "Create orders and add notes"
+      ],
+      "forbidden": [
+        "Approve orders and export the list",
+        "Delete orders"
+      ]
+    },
+    {
+      "id": "supervisor",
+      "title": "Supervisor",
+      "test_account": "supervisor@example.com",
+      "persona": "Approves orders and exports reports.",
+      "allowed": [
+        "See orders",
+        "Create orders and add notes",
+        "Approve orders and export the list"
+      ],
+      "forbidden": [
+        "Delete orders"
+      ]
+    },
+    {
+      "id": "admin",
+      "title": "Admin",
+      "test_account": "admin@example.com",
+      "persona": "Cleans up wrong orders.",
+      "allowed": [
+        "See orders",
+        "Create orders and add notes",
+        "Approve orders and export the list",
+        "Delete orders"
+      ],
+      "forbidden": []
+    }
+  ]
+}

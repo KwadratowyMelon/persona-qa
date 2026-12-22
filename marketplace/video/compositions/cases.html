@@ -1,0 +1,107 @@
+<template>
+  <style>
+    #root { position: absolute; inset: 0; }
+    .lbl { position: absolute; left: 160px; top: 82px; font: 800 50px/1.1 var(--font-display); letter-spacing: -0.02em; }
+    .lbl span { display: inline-block; margin-right: 0.24em; color: var(--faint); }
+    .path { position: absolute; left: 300px; top: 195px; font: 500 28px/30px var(--font-mono); color: var(--muted); white-space: nowrap; }
+    #cs-body { position: absolute; inset: 0; }
+    #cs-card { position: absolute; left: 216px; top: 270px; width: 880px; }
+    #cs-id { font: 500 28px/36px var(--font-mono); color: var(--muted); }
+    #cs-chips { margin-top: 10px; height: 44px; }
+    .cs-chip { display: inline-block; margin-right: 10px; padding: 0 16px; border: 2px solid var(--line); border-radius: 22px;
+      font: 600 28px/40px var(--font-display); color: var(--ink); }
+    .cs-chip.cs-perm { background: var(--accent); border-color: var(--accent); color: #fff; }
+    #cs-title { margin-top: 18px; font: 800 38px/46px var(--font-display); color: var(--ink); }
+    .cs-h { margin-top: 20px; font: 700 28px/36px var(--font-display); color: var(--muted); }
+    .cs-tx { font: 400 28px/40px var(--font-display); color: var(--ink); }
+    .cs-tx code { font: 500 28px/40px var(--font-mono); color: var(--accent); }
+    #cs-exp { position: relative; margin-top: 6px; padding-left: 22px; font: 600 28px/40px var(--font-display); color: var(--ink); }
+    #cs-bar { position: absolute; left: 0; top: 4px; bottom: 4px; width: 6px; border-radius: 3px; background: var(--accent); transform-origin: 50% 0; }
+    #cs-count { position: absolute; left: 1140px; top: 262px; font: 900 110px/120px var(--font-display); color: var(--ink); letter-spacing: -0.03em; }
+    #cs-count-l { position: absolute; left: 1140px; top: 388px; font: 600 32px/40px var(--font-display); color: var(--muted); }
+    #cs-mask { position: absolute; left: 1140px; top: 450px; width: 564px; height: 520px; overflow: hidden; }
+    .cs-r { position: relative; height: 52px; border-bottom: 1px solid var(--line); }
+    .cs-id { position: absolute; left: 0; top: 0; font: 500 28px/52px var(--font-mono); color: var(--ink); white-space: nowrap; }
+    .cs-ty { position: absolute; right: 0; top: 0; font: 600 28px/52px var(--font-display); color: var(--muted); white-space: nowrap; }
+    .cs-ty.cs-permissions { color: var(--accent); }
+    .cs-ty.cs-negative { color: var(--gap); }
+  </style>
+  <div id="root" data-composition-id="cases" data-width="1920" data-height="1080">
+    <div id="cs-label" class="lbl"><span>Cases</span><span>per</span><span>section,</span><span>per</span><span>role</span></div>
+    <div id="cs-body">
+      <div class="path">qa/usecases/protected-tags.jsonl</div>
+      <div id="cs-card">
+        <div id="cs-id">UC-PROTECTED-TAGS-002</div>
+        <div id="cs-chips"><span class="cs-chip cs-perm">permissions</span><span class="cs-chip">P1</span><span class="cs-chip">collaborator</span></div>
+        <div id="cs-title">Collaborator not on the allowed list cannot push a protected tag</div>
+        <div class="cs-h cs-f1">Preconditions</div>
+        <div class="cs-tx cs-f1">Rule <code>v*</code> exists with only repo-owner@example.com allowed</div>
+        <div class="cs-h cs-f2">Steps</div>
+        <div class="cs-tx cs-st">1. As collaborator@example.com create tag <code>v2.0.0</code> locally.</div>
+        <div class="cs-tx cs-st">2. Run <code>git push origin v2.0.0</code>.</div>
+        <div class="cs-tx cs-st">3. Open the repository’s Tags list in the web UI.</div>
+        <div class="cs-h cs-f3">Expected result</div>
+        <div id="cs-exp"><i id="cs-bar"></i>The push is rejected with a message naming the protected tag; v2.0.0 does not appear in the Tags list.</div>
+      </div>
+      <div id="cs-count">10</div>
+      <div id="cs-count-l">use cases</div>
+      <div id="cs-mask"><div id="cs-list">
+        <div class="cs-r"><span class="cs-id">UC-PROTECTED-TAGS-009</span><span class="cs-ty cs-happy_path">happy path</span></div>
+        <div class="cs-r"><span class="cs-id">UC-PROTECTED-TAGS-010</span><span class="cs-ty cs-edge_case">edge case</span></div>
+        <div class="cs-r"><span class="cs-id">UC-PROTECTED-TAGS-011</span><span class="cs-ty cs-negative">negative</span></div>
+        <div class="cs-r"><span class="cs-id">UC-PROTECTED-TAGS-012</span><span class="cs-ty cs-permissions">permissions</span></div>
+        <div class="cs-r"><span class="cs-id">UC-PROTECTED-TAGS-001</span><span class="cs-ty cs-happy_path">happy path</span></div>
+        <div class="cs-r"><span class="cs-id">UC-PROTECTED-TAGS-002</span><span class="cs-ty cs-permissions">permissions</span></div>
+        <div class="cs-r"><span class="cs-id">UC-PROTECTED-TAGS-003</span><span class="cs-ty cs-edge_case">edge case</span></div>
+        <div class="cs-r"><span class="cs-id">UC-PROTECTED-TAGS-004</span><span class="cs-ty cs-permissions">permissions</span></div>
+        <div class="cs-r"><span class="cs-id">UC-PROTECTED-TAGS-005</span><span class="cs-ty cs-edge_case">edge case</span></div>
+        <div class="cs-r"><span class="cs-id">UC-PROTECTED-TAGS-013</span><span class="cs-ty cs-negative">negative</span></div>
+        <div class="cs-r"><span class="cs-id">UC-PROTECTED-TAGS-014</span><span class="cs-ty cs-permissions">permissions</span></div>
+        <div class="cs-r"><span class="cs-id">UC-PROTECTED-TAGS-016</span><span class="cs-ty cs-negative">negative</span></div>
+        <div class="cs-r"><span class="cs-id">UC-PROTECTED-TAGS-006</span><span class="cs-ty cs-happy_path">happy path</span></div>
+        <div class="cs-r"><span class="cs-id">UC-PROTECTED-TAGS-007</span><span class="cs-ty cs-edge_case">edge case</span></div>
+        <div class="cs-r"><span class="cs-id">UC-PROTECTED-TAGS-008</span><span class="cs-ty cs-negative">negative</span></div>
+        <div class="cs-r"><span class="cs-id">UC-PROTECTED-TAGS-015</span><span class="cs-ty cs-permissions">permissions</span></div>
+        <div class="cs-r"><span class="cs-id">UC-BLOCKING-A-USER-001</span><span class="cs-ty cs-happy_path">happy path</span></div>
+        <div class="cs-r"><span class="cs-id">UC-BLOCKING-A-USER-002</span><span class="cs-ty cs-permissions">permissions</span></div>
+        <div class="cs-r"><span class="cs-id">UC-BLOCKING-A-USER-003</span><span class="cs-ty cs-edge_case">edge case</span></div>
+        <div class="cs-r"><span class="cs-id">UC-BLOCKING-A-USER-008</span><span class="cs-ty cs-negative">negative</span></div>
+        <div class="cs-r"><span class="cs-id">UC-BLOCKING-A-USER-009</span><span class="cs-ty cs-happy_path">happy path</span></div>
+        <div class="cs-r"><span class="cs-id">UC-BLOCKING-A-USER-010</span><span class="cs-ty cs-happy_path">happy path</span></div>
+        <div class="cs-r"><span class="cs-id">UC-BLOCKING-A-USER-004</span><span class="cs-ty cs-edge_case">edge case</span></div>
+        <div class="cs-r"><span class="cs-id">UC-BLOCKING-A-USER-005</span><span class="cs-ty cs-edge_case">edge case</span></div>
+        <div class="cs-r"><span class="cs-id">UC-BLOCKING-A-USER-011</span><span class="cs-ty cs-happy_path">happy path</span></div>
+        <div class="cs-r"><span class="cs-id">UC-BLOCKING-A-USER-012</span><span class="cs-ty cs-negative">negative</span></div>
+        <div class="cs-r"><span class="cs-id">UC-BLOCKING-A-USER-013</span><span class="cs-ty cs-permissions">permissions</span></div>
+        <div class="cs-r"><span class="cs-id">UC-BLOCKING-A-USER-017</span><span class="cs-ty cs-negative">negative</span></div>
+        <div class="cs-r"><span class="cs-id">UC-BLOCKING-A-USER-006</span><span class="cs-ty cs-permissions">permissions</span></div>
+        <div class="cs-r"><span class="cs-id">UC-BLOCKING-A-USER-007</span><span class="cs-ty cs-permissions">permissions</span></div>
+        <div class="cs-r"><span class="cs-id">UC-BLOCKING-A-USER-014</span><span class="cs-ty cs-happy_path">happy path</span></div>
+        <div class="cs-r"><span class="cs-id">UC-BLOCKING-A-USER-015</span><span class="cs-ty cs-edge_case">edge case</span></div>
+        <div class="cs-r"><span class="cs-id">UC-BLOCKING-A-USER-016</span><span class="cs-ty cs-permissions">permissions</span></div>
+        <div class="cs-r"><span class="cs-id">UC-BLOCKING-A-USER-018</span><span class="cs-ty cs-negative">negative</span></div>
+      </div></div>
+    </div>
+  </div>
+  <script>
+    const tl = gsap.timeline({ paused: true });
+    tl.fromTo("#cs-label span", { color: "#b9bbc1" }, { color: "#17181c", duration: 0.1, stagger: 0.08, ease: "none" }, 0.1);
+    tl.fromTo("#cs-body .path", { opacity: 0 }, { opacity: 1, duration: 0.2 }, 0.05);
+    tl.fromTo(["#cs-id", "#cs-chips"], { opacity: 0, y: 12 }, { opacity: 1, y: 0, duration: 0.35, stagger: 0.1, ease: "expo.out" }, 0.2);
+    tl.fromTo("#cs-title", { opacity: 0, filter: "blur(8px)" }, { opacity: 1, filter: "blur(0px)", duration: 0.2, ease: "power4.out" }, 0.45);
+    tl.fromTo(".cs-f1", { opacity: 0 }, { opacity: 1, duration: 0.25, stagger: 0.08 }, 0.85);
+    tl.fromTo(".cs-f2", { opacity: 0 }, { opacity: 1, duration: 0.2 }, 1.15);
+    tl.fromTo(".cs-st", { clipPath: "inset(0 100% 0 0)" }, { clipPath: "inset(0 0% 0 0)", duration: 0.35, stagger: 0.38, ease: "power2.inOut" }, 1.25);
+    tl.fromTo(".cs-f3", { opacity: 0 }, { opacity: 1, duration: 0.2 }, 2.45);
+    tl.fromTo("#cs-bar", { scaleY: 0 }, { scaleY: 1, duration: 0.3, ease: "expo.out" }, 2.55);
+    tl.fromTo("#cs-exp", { opacity: 0, x: -10 }, { opacity: 1, x: 0, duration: 0.35, ease: "expo.out" }, 2.6);
+    tl.fromTo(["#cs-count", "#cs-count-l", "#cs-mask"], { opacity: 0 }, { opacity: 1, duration: 0.3, stagger: 0.06 }, 0.4);
+    const n = { v: 1 };
+    const cnt = document.querySelector("#cs-count");
+    tl.fromTo(n, { v: 10 }, { v: 34, duration: 3.4, ease: "power1.inOut",
+      onUpdate: () => { cnt.textContent = String(Math.round(n.v)); } }, 2.2);
+    tl.fromTo("#cs-list", { y: 0 }, { y: -(34 * 53 - 520), duration: 3.4, ease: "power1.inOut" }, 2.2);
+    tl.to(["#cs-label", "#cs-body"], { opacity: 0, filter: "blur(8px)", duration: 0.2, ease: "power2.in" }, 6.75);
+    window.__timelines["cases"] = tl;
+  </script>
+</template>

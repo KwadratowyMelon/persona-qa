@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=1920, height=1080" />
+    <script src="https://cdn.jsdelivr.net/npm/gsap@3.15.0/dist/gsap.min.js"></script>
+    <style>
+      :root {
+        --ground: #f1f3f6;
+        --ink: #17181c;
+        --muted: #6b6e76;
+        --faint: #b9bbc1;
+        --line: #dfe3e9;
+        --accent: #2f5bea;
+        --gap: #d9480f;
+        --font-display: Inter, sans-serif;
+        --font-mono: "JetBrains Mono", monospace;
+      }
+      * {
+        margin: 0;
+        padding: 0;
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        margin: 0;
+        width: 1920px;
+        height: 1080px;
+        overflow: hidden;
+        background: var(--ground);
+      }
+      #root {
+        width: 100%;
+        height: 100%;
+        font-family: var(--font-display);
+      }
+      #ground {
+        position: absolute;
+        inset: 0;
+        background: var(--ground);
+      }
+    </style>
+  </head>
+  <body>
+    <div
+      id="root"
+      data-composition-id="main"
+      data-start="0"
+      data-duration="56.05"
+      data-width="1920"
+      data-height="1080"
+    >
+      <div id="ground"></div>
+      <div id="frame" data-composition-id="frame" data-composition-src="compositions/frame.html"
+        data-start="3.1" data-duration="32.45" data-track-index="1" data-track-kind="graphics"
+        data-width="1920" data-height="1080"></div>
+      <div id="hook" data-composition-id="hook" data-composition-src="compositions/hook.html"
+        data-start="0" data-duration="3.4" data-track-index="2" data-track-kind="graphics"
+        data-width="1920" data-height="1080"></div>
+      <div id="command" data-composition-id="command" data-composition-src="compositions/command.html"
+        data-start="3.4" data-duration="3.8" data-track-index="2" data-track-kind="graphics"
+        data-width="1920" data-height="1080"></div>
+      <div id="sections" data-composition-id="sections" data-composition-src="compositions/sections.html"
+        data-start="7.2" data-duration="6.0" data-track-index="2" data-track-kind="graphics"
+        data-width="1920" data-height="1080"></div>
+      <div id="roles" data-composition-id="roles" data-composition-src="compositions/roles.html"
+        data-start="13.2" data-duration="3.6" data-track-index="2" data-track-kind="graphics"
+        data-width="1920" data-height="1080"></div>
+      <div id="cases" data-composition-id="cases" data-composition-src="compositions/cases.html"
+        data-start="16.8" data-duration="7.0" data-track-index="2" data-track-kind="graphics"
+        data-width="1920" data-height="1080"></div>
+      <div id="coverage" data-composition-id="coverage" data-composition-src="compositions/coverage.html"
+        data-start="23.8" data-duration="6.4" data-track-index="2" data-track-kind="graphics"
+        data-width="1920" data-height="1080"></div>
+      <div id="csv" data-composition-id="csv" data-composition-src="compositions/csv.html"
+        data-start="30.2" data-duration="5.0" data-track-index="2" data-track-kind="graphics"
+        data-width="1920" data-height="1080"></div>
+      <div id="test" data-composition-id="test" data-composition-src="compositions/test.html"
+        data-start="35.55" data-duration="10.5" data-track-index="2" data-track-kind="graphics"
+        data-width="1920" data-height="1080"></div>
+      <div id="bugs" data-composition-id="bugs" data-composition-src="compositions/bugs.html"
+        data-start="46.05" data-duration="6.3" data-track-index="2" data-track-kind="graphics"
+        data-width="1920" data-height="1080"></div>
+      <div id="end" data-composition-id="end" data-composition-src="compositions/end.html"
+        data-start="52.35" data-duration="3.7" data-track-index="2" data-track-kind="graphics"
+        data-width="1920" data-height="1080"></div>
+    </div>
+    <script>
+      window.__timelines = window.__timelines || {};
+      window.__timelines["main"] = gsap.timeline({ paused: true });
+    </script>
+  </body>
+</html>

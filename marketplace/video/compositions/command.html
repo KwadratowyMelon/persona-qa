@@ -1,0 +1,37 @@
+<template>
+  <style>
+    #root { position: absolute; inset: 0; }
+    .lbl { position: absolute; left: 160px; top: 82px; font: 800 50px/1.1 var(--font-display); letter-spacing: -0.02em; }
+    .lbl span { display: inline-block; margin-right: 0.24em; color: var(--faint); }
+    #cm-body { position: absolute; inset: 0; }
+    .cm-line { position: absolute; font: 500 46px/54px var(--font-mono); white-space: pre; color: var(--ink); }
+    #cm-prompt { left: 260px; top: 520px; color: var(--accent); }
+    #cm-l1 { left: 315px; top: 520px; }
+    #cm-l2 { left: 315px; top: 590px; }
+    #cm-l2 b { font-weight: 500; color: var(--accent); }
+    #cm-caret { position: absolute; left: 315px; top: 520px; width: 4px; height: 54px; background: var(--accent); }
+  </style>
+  <div id="root" data-composition-id="command" data-width="1920" data-height="1080">
+    <div id="cm-label" class="lbl"><span>Markdown,</span><span>PDF,</span><span>Word,</span><span>Confluence,</span><span>Notion</span></div>
+    <div id="cm-body">
+      <div id="cm-prompt" class="cm-line">›</div>
+      <div id="cm-l1" class="cm-line">/docs-to-test-cases docs/usage/access-control</div>
+      <div id="cm-l2" class="cm-line">  <b>--export</b> testrail,xray,zephyr</div>
+      <div id="cm-caret"></div>
+    </div>
+  </div>
+  <script>
+    const tl = gsap.timeline({ paused: true });
+    const cw = 27.6; // JetBrains Mono advance: 0.6em at 46px
+    tl.fromTo("#cm-label span", { color: "#b9bbc1" }, { color: "#17181c", duration: 0.1, stagger: 0.08, ease: "none" }, 0.2);
+    tl.fromTo("#cm-prompt", { opacity: 0 }, { opacity: 1, duration: 0.15 }, 0.35);
+    tl.fromTo("#cm-l1", { clipPath: "inset(0 100% 0 0)" }, { clipPath: "inset(0 0% 0 0)", duration: 1.1, ease: "steps(45)" }, 0.5);
+    tl.fromTo("#cm-caret", { x: 0, y: 0 }, { x: 45 * cw, duration: 1.1, ease: "steps(45)" }, 0.5);
+    tl.fromTo("#cm-l2", { clipPath: "inset(0 100% 0 0)" }, { clipPath: "inset(0 0% 0 0)", duration: 0.7, ease: "steps(31)" }, 1.75);
+    tl.fromTo("#cm-caret", { x: 0, y: 70 }, { x: 31 * cw, y: 70, duration: 0.7, ease: "steps(31)", immediateRender: false }, 1.75);
+    tl.to("#cm-caret", { opacity: 0, duration: 0.05 }, 2.7);
+    tl.fromTo(["#cm-l1", "#cm-l2"], { color: "#17181c" }, { color: "#2f5bea", duration: 0.12, yoyo: true, repeat: 1 }, 2.7);
+    tl.to(["#cm-label", "#cm-body"], { opacity: 0, filter: "blur(8px)", duration: 0.2, ease: "power2.in" }, 3.55);
+    window.__timelines["command"] = tl;
+  </script>
+</template>

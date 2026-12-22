@@ -1,0 +1,82 @@
+<template>
+  <style>
+    #root { position: absolute; inset: 0; }
+    .lbl { position: absolute; left: 160px; top: 82px; font: 800 50px/1.1 var(--font-display); letter-spacing: -0.02em; }
+    .lbl span { display: inline-block; margin-right: 0.24em; color: var(--faint); }
+    .path { position: absolute; left: 300px; top: 195px; font: 500 28px/30px var(--font-mono); color: var(--muted); white-space: nowrap; }
+    .path span { position: absolute; left: 0; top: 0; }
+    #cc-body { position: absolute; inset: 0; }
+    #cc-tabs { position: absolute; left: 216px; top: 262px; height: 56px; }
+    .cc-tab { position: absolute; top: 0; font: 800 32px/48px var(--font-display); color: var(--faint); white-space: nowrap; }
+    #cc-ul { position: absolute; top: 52px; height: 5px; border-radius: 3px; background: var(--accent); transform-origin: 0 50%; }
+    .cc-row { position: absolute; left: 216px; width: 1488px; height: 64px; border-bottom: 1px solid var(--line); }
+    .cc-hd { border-bottom: 2px solid var(--ink); }
+    .cc-c { position: absolute; top: 0; height: 64px; overflow: hidden; }
+    .cc-c, .cv-t { white-space: nowrap; text-overflow: ellipsis; }
+    .cv-t { position: absolute; left: 0; top: 0; max-width: 100%; overflow: hidden; }
+    .cc-hd .cc-c { font: 600 28px/64px var(--font-mono); color: var(--muted); }
+    .cc-bd .cc-c { font: 400 28px/64px var(--font-display); color: var(--ink); }
+    .cc-bd .cc-id { font: 500 28px/64px var(--font-mono); }
+  </style>
+  <div id="root" data-composition-id="csv" data-width="1920" data-height="1080">
+    <div id="cc-label" class="lbl"><span>CSV</span><span>for</span><span>TestRail,</span><span>Xray,</span><span>Zephyr</span><span>Scale</span></div>
+    <div id="cc-body">
+      <div class="path"><span class="cv-t0">qa/export/testrail.csv</span><span class="cv-t1">qa/export/xray.csv</span><span class="cv-t2">qa/export/zephyr.csv</span></div>
+      <div id="cc-tabs">
+        <div id="cc-tab0" class="cc-tab" style="left: 0">TestRail</div>
+        <div id="cc-tab1" class="cc-tab" style="left: 200px">Xray</div>
+        <div id="cc-tab2" class="cc-tab" style="left: 330px">Zephyr Scale</div>
+        <div id="cc-ul" style="left: 0; width: 140px"></div>
+      </div>
+      <div class="cc-row cc-hd" style="top: 340px">
+        <div class="cc-c" style="left: 0; width: 470px"><span class="cv-t cv-t0">ID</span><span class="cv-t cv-t1">TCID</span><span class="cv-t cv-t2">Name</span></div>
+        <div class="cc-c" style="left: 500px; width: 540px"><span class="cv-t cv-t0">Steps (Step)</span><span class="cv-t cv-t1">Action</span><span class="cv-t cv-t2">Test Script (Step-by-Step) - Step</span></div>
+        <div class="cc-c" style="left: 1070px; width: 418px"><span class="cv-t cv-t0">Steps (Expected Result)</span><span class="cv-t cv-t1">Expected Result</span><span class="cv-t cv-t2">Test Script (Step-by-Step) - Expected Result</span></div>
+      </div>
+      <div class="cc-row cc-bd" style="top: 404px">
+        <div class="cc-c cc-id" style="left: 0; width: 470px"><span class="cv-t cv-t0">UC-BLOCKING-A-USER-001</span><span class="cv-t cv-t1">UC-BLOCKING-A-USER-001</span><span class="cv-t cv-t2">UC-BLOCKING-A-USER-001 Block a user from their profile page</span></div>
+        <div class="cc-c" style="left: 500px; width: 540px"><span class="cv-t">Sign in as repo-owner@example.com and open outside-user&#x27;s profile.</span></div>
+        <div class="cc-c" style="left: 1070px; width: 418px"><span class="cv-t"></span></div>
+      </div>
+      <div class="cc-row cc-bd" style="top: 472px">
+        <div class="cc-c cc-id" style="left: 0; width: 470px"><span class="cv-t cv-t0"></span><span class="cv-t cv-t1">UC-BLOCKING-A-USER-001</span><span class="cv-t cv-t2"></span></div>
+        <div class="cc-c" style="left: 500px; width: 540px"><span class="cv-t">Choose Block and confirm.</span></div>
+        <div class="cc-c" style="left: 1070px; width: 418px"><span class="cv-t"></span></div>
+      </div>
+      <div class="cc-row cc-bd" style="top: 540px">
+        <div class="cc-c cc-id" style="left: 0; width: 470px"><span class="cv-t cv-t0"></span><span class="cv-t cv-t1">UC-BLOCKING-A-USER-001</span><span class="cv-t cv-t2"></span></div>
+        <div class="cc-c" style="left: 500px; width: 540px"><span class="cv-t">Open your account settings and the list of blocked users.</span></div>
+        <div class="cc-c" style="left: 1070px; width: 418px"><span class="cv-t">outside-user is listed as blocked; outside-user receives no notification about it.</span></div>
+      </div>
+      <div class="cc-row cc-bd" style="top: 608px">
+        <div class="cc-c cc-id" style="left: 0; width: 470px"><span class="cv-t cv-t0">UC-BLOCKING-A-USER-002</span><span class="cv-t cv-t1">UC-BLOCKING-A-USER-002</span><span class="cv-t cv-t2">UC-BLOCKING-A-USER-002 Organization owner cannot block a member of the organization</span></div>
+        <div class="cc-c" style="left: 500px; width: 540px"><span class="cv-t">Sign in as org-owner@example.com and open the organization&#x27;s settings for blocked users.</span></div>
+        <div class="cc-c" style="left: 1070px; width: 418px"><span class="cv-t"></span></div>
+      </div>
+      <div class="cc-row cc-bd" style="top: 676px">
+        <div class="cc-c cc-id" style="left: 0; width: 470px"><span class="cv-t cv-t0"></span><span class="cv-t cv-t1">UC-BLOCKING-A-USER-002</span><span class="cv-t cv-t2"></span></div>
+        <div class="cc-c" style="left: 500px; width: 540px"><span class="cv-t">Try to block collaborator@example.com.</span></div>
+        <div class="cc-c" style="left: 1070px; width: 418px"><span class="cv-t">The block is refused with a clear message (docs: owners can block users who are not members); membership is unchanged.</span></div>
+      </div>
+    </div>
+  </div>
+  <script>
+    const tl = gsap.timeline({ paused: true });
+    tl.fromTo("#cc-label span", { color: "#b9bbc1" }, { color: "#17181c", duration: 0.1, stagger: 0.07, ease: "none" }, 0.1);
+    tl.fromTo(".cv-t1, .cv-t2", { opacity: 0 }, { opacity: 0, duration: 0.01 }, 0);
+    tl.fromTo("#cc-tab0", { color: "#b9bbc1" }, { color: "#17181c", duration: 0.2 }, 0.15);
+    tl.fromTo(".cc-row", { opacity: 0, y: 10 }, { opacity: 1, y: 0, duration: 0.3, stagger: 0.06, ease: "expo.out" }, 0.2);
+    // tab switches: the underline slides, the tool's own column names and id cells swap in
+    const tabs = [[0, 140], [200, 70], [330, 210]];
+    [1, 2].forEach((k) => {
+      const t = 0.3 + k * 1.5;
+      tl.to("#cc-tab" + (k - 1), { color: "#b9bbc1", duration: 0.2 }, t);
+      tl.to("#cc-tab" + k, { color: "#17181c", duration: 0.2 }, t);
+      tl.to("#cc-ul", { x: tabs[k][0], scaleX: tabs[k][1] / 140, duration: 0.35, ease: "power3.inOut" }, t);
+      tl.to(".cv-t" + (k - 1), { opacity: 0, filter: "blur(4px)", duration: 0.15, ease: "power2.in" }, t + 0.05);
+      tl.fromTo(".cv-t" + k, { opacity: 0, filter: "blur(4px)" }, { opacity: 1, filter: "blur(0px)", duration: 0.2, stagger: 0.03, ease: "power2.out" }, t + 0.15);
+    });
+    tl.to(["#cc-label", "#cc-body"], { opacity: 0, filter: "blur(8px)", duration: 0.2, ease: "power2.in" }, 4.75);
+    window.__timelines["csv"] = tl;
+  </script>
+</template>
