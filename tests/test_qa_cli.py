@@ -316,6 +316,26 @@ def test_bug_report_uses_severity_and_priority_from_the_json_file() -> None:
         assert sqlite3.connect(q.DB_PATH).execute("SELECT severity, priority FROM local_bugs ORDER BY id DESC").fetchone() == want
 
 
+def test_bug_report_leaves_out_the_phones_serial_number() -> None:
+    use_tmp_repo()
+    cfg = q.load_config()
+    cfg["tracker"].update(provider="github", github_repo="o/r")
+    cfg["android"]["serial"] = "FAKE123"
+    sent = []
+
+    def fake_run(cmd, **_kw):
+        sent.append(cmd)
+        return subprocess.CompletedProcess(cmd, 0, "https://github.com/o/r/issues/1\n", "")
+
+    with mock.patch.object(q, "open_qa_issues", return_value=[]), mock.patch.object(q.subprocess, "run", fake_run):
+        q.report_issue(cfg, title="Tabs hidden on FAKE123", steps=["Take FAKE123", "Open the app"], actual="Hidden (FAKE123)", expected="Shown",
+                       severity="3 - Medium", priority=2, tags=[], marker_tag=None, role=None, account=None, uc_id=None, screenshots=[],
+                       system_info_extra="Phone FAKE123, 1080x2316", iteration_override=None, dry_run=False)
+    issue = next(c for c in sent if c[:3] == ["gh", "issue", "create"])
+    assert "FAKE123" not in str(sent), sent
+    assert "1080x2316" in str(issue) and "2. Open the app" in str(issue), issue
+
+
 def test_each_vulnerability_gets_its_own_issue() -> None:
     root = use_tmp_repo()
     path = "src/backend/Application/Controllers/BillingController.cs"

@@ -1073,6 +1073,11 @@ def report_issue(
     same_as: str | None = None,
 ) -> dict[str, Any]:
     provider = cfg["tracker"]["provider"]
+    # The tester names the phone it used, but the tracker may be public and the serial number identifies someone's phone.
+    if serial := (cfg.get("android") or {}).get("serial"):
+        title, actual, expected, system_info_extra, *steps = (
+            str(s or "").replace(serial, "(device id removed)") for s in (title, actual, expected, system_info_extra, *steps)
+        )
     branch = git_out("branch", "--show-current")
     commit = git_out("rev-parse", "--short", "HEAD")
     clean_tags = list(dict.fromkeys(t.strip() for t in [*(cfg["tracker"].get("default_labels") or []), *tags] if t and t.strip()))

@@ -39,7 +39,7 @@ The output has `run_ts` and `evidence_dir`; `pick` has already created that fold
 - `android-launch` restarts the app and lists its first screen; if that is still loading, take a snapshot a few seconds later. Start every use case with it. If it fails, record the use cases you have not run yet as `blocked` with its message and go to the session summary.
 - `android-snapshot` lists what is on the screen, one element per line: `[left,top][right,bottom] Button "Save" #save_button clickable`. Take one after every action; nothing else tells you what happened. A text marked `(maybe only example text)` may be what the app shows in an empty field, so do not count it as entered; Android 15 and older do not mark it.
 - `android-tap --text "Save"` or `android-tap --id save_button` taps an element, `--nth <n>` picks one of several matches. `android-type --text "Jane"` types into the focused field (ASCII only, `--clear` empties it first). `android-swipe <x1> <y1> <x2> <y2>` scrolls or drags; with the same point twice it taps what has no text or id. `android-key BACK` goes back (also `ENTER`, `TAB`, `DEL`).
-- `android-screenshot --filename "<run_ts>/<UC-ID>-bug.png"` replaces `browser_take_screenshot`, with the same file names. Open the file with `Read` to look at it: a snapshot does not show clipping, overlaps or wrong colors.
+- `android-screenshot --filename "<run_ts>/<UC-ID>-bug.png"` replaces `browser_take_screenshot`, with the same file names. Open the file with `Read` to look at it: a snapshot does not show clipping, overlaps or wrong colors. Do this for every screen you reach for the first time in this run, and again after scrolling it: look for text cut off in the middle of a line, empty strips, and anything hidden under something else or under the phone's own bars. What you see there, or have to work around (such as a swipe that does nothing because part of the screen is dead), is a bug of its own (point 4), even when the use case passes.
 - When anything else is in front (a permission dialog, the lock screen, another app), all commands but `android-launch` do nothing and name it. Never work around that, with `adb` or otherwise: if the use case cannot go on, record it as `blocked` with that message.
 
 For each picked use case:
@@ -80,6 +80,7 @@ For each picked use case:
      --screenshot "<screenshot.png>"
    ```
    (Add `--bug-id <id>` and `--doc-updated "<doc_path>"` when applicable.)
+   Record `blocked` only after you tried: do the steps until one really stops you, and say in the note which one and what the app showed. A precondition you cannot set yourself may already be true (a permission nobody has granted is off), so look before you give up on it. Do not try a step that the mail rule or `qa/project-context.md` forbids, or that would reach a real person or spend real money.
 7. **After every `pass`, save it as a regression test** (skip this when `testing.generated_tests.dir` in `qa/qa.config.json` is empty):
    - Write `qa/local/runs/<run_ts>/<UC-ID>-test.json` with the shortest path through the use case that you actually took, using the locators Playwright MCP reported for each action ("Ran Playwright code"):
      ```json
