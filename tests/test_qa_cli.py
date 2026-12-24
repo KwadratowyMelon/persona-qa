@@ -828,8 +828,9 @@ def test_android_launch_waits_for_the_first_screen_or_says_why_there_is_none() -
         phone.screens = [node("[0,0][1080,2340]", node("[900,60][1040,200]", cls="ImageButton", clickable="true"), cls="FrameLayout")]
         assert android("launch").endswith("ImageButton clickable")  # a first screen of icons only
         phone.focus = [home, [("com.google.android.permissioncontroller", "x/GrantPermissionsActivity")]]
-        assert "GrantPermissionsActivity" in android("launch")
-        assert phone.clock < 120, "waited much longer than the timeout"
+        phone.clock = 0
+        assert "within 180 s" in (out := android("launch")) and "GrantPermissionsActivity" in out
+        assert phone.clock < 200, "waited much longer than the timeout"
 
         phone.done.clear()
         for wins in ([("com.android.systemui", "NotificationShade")], []):

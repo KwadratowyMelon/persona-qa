@@ -2249,7 +2249,7 @@ def build_parser() -> argparse.ArgumentParser:
     pre.add_argument("--account")
 
     pal = sub.add_parser("android-launch", help="Android: restart the app, wait for its first screen and list it")
-    pal.add_argument("--timeout", type=int, default=60)
+    pal.add_argument("--timeout", type=int, default=180)  # the first start of a new development build took 62 s
     sub.add_parser("android-snapshot", help="Android: list the elements on the screen: position, type, text, #id, state")
     pat = sub.add_parser("android-tap", help="Android: tap one element")
     which = pat.add_mutually_exclusive_group(required=True)
