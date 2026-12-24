@@ -16,6 +16,10 @@
     },
     "ignored_console_patterns": []
   },
+  "android": {
+    "serial": "",
+    "package": ""
+  },
   "manual": {
     "provider": "local",
     "local_path": "docs/manual",

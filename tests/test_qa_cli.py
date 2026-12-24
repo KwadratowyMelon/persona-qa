@@ -4,6 +4,7 @@ import http.server
 import io
 import json
 import os
+import shlex
 import shutil
 import socket
 import sqlite3
@@ -14,6 +15,7 @@ import threading
 import time
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills/qa-init/assets/qa"))
 import qa_cli as q  # noqa: E402
@@ -594,6 +596,234 @@ def test_cli_errors_are_one_line_not_a_traceback() -> None:
     shutil.copy(Path(q.__file__), root / "qa/qa_cli.py")
     r = subprocess.run([sys.executable, str(root / "qa/qa_cli.py"), "sql", "SELECT * FROM no_such_table"], capture_output=True, text=True)
     assert r.returncode == 1 and r.stderr.startswith("error:") and "Traceback" not in r.stderr, r.stderr
+
+
+PKG = "com.example.app"
+APP = (PKG, f"{PKG}/{PKG}.MainActivity")  # (package, title) of a window
+
+
+def node(bounds: str, *children, cls: str = "TextView", id: str = "", desc: str = "", **attrs: str):
+    """One element of a UIAutomator dump."""
+    n = q.ET.Element("node", {"text": "", "resource-id": id, "class": f"android.widget.{cls}", "package": PKG, "content-desc": desc, "bounds": bounds, **attrs})
+    n.extend(children)
+    return n
+
+
+class FakePhone:
+    """Answers qa_cli's `adb` calls like one phone. `focus` and `screens` hold one entry per look at them; the last one stays."""
+
+    def __init__(self) -> None:
+        self.focus = [[APP]]  # the focused window of each display
+        self.screens = [node("[0,0][1080,2340]", node("[40,100][1040,200]", text="Welcome"), cls="FrameLayout")]
+        self.icons, self.image, self.keyboard = f"{PKG}/.MainActivity", b"\x89PNG\r\n\x1a\n...", False
+        self.says, self.exit_code = "", 0  # the answer to `input` and `am`
+        self.done: list[str] = []  # everything that acts on the phone
+        self.clock = 0.0
+
+    def sleep(self, sec: float) -> None:
+        self.clock += sec
+
+    def run(self, cmd: list, **_kw) -> SimpleNamespace:
+        assert cmd[:3] == ["adb", "-s", "FAKE123"], f"not for the configured device: {cmd}"
+        return SimpleNamespace(returncode=self.exit_code, stdout=self.answer(*cmd[3:]))
+
+    def answer(self, mode: str, command: str) -> bytes:
+        def look(states: list):
+            return states.pop(0) if len(states) > 1 else states[0]
+
+        if (mode, command) == ("exec-out", "screencap -p"):
+            return self.image
+        if (mode, command) == ("exec-out", "uiautomator dump /dev/tty"):
+            screen = look(self.screens)
+            if screen is None:
+                return b"ERROR: could not get idle state.\n"
+            xml = q.ET.tostring(screen, encoding="unicode")
+            return f"<?xml version='1.0' encoding='UTF-8' standalone='yes' ?><hierarchy rotation=\"0\">{xml}</hierarchy>UI hierchary dumped to: /dev/tty\n".encode()
+        assert mode == "shell", (mode, command)
+        if command == "dumpsys window displays; dumpsys window windows":
+            wins = look(self.focus)
+            focus = [f"  mCurrentFocus=Window{{f0c{i} u0 {title}}}" for i, (_, title) in enumerate(wins)] or ["  mCurrentFocus=null"]
+            blocks = [f"  Window #{i} Window{{{win} u0 {title}}}:\n    mDisplayId=0 mSession=Session{{1 2:u0a3}}\n    mOwnerUid=10050 showForAllUsers=false package={owner} appop=NONE"
+                      for i, (win, owner, title) in enumerate([("ba5", "com.android.systemui", "NavigationBar0"), *((f"f0c{i}", *w) for i, w in enumerate(wins))])]
+            return "\n".join(["WINDOW MANAGER DISPLAY CONTENTS (dumpsys window displays)", *focus, "WINDOW MANAGER WINDOWS (dumpsys window windows)", *blocks]).encode()
+        if command == "dumpsys input_method":
+            return f"  mShowRequested=true mInputShown={str(self.keyboard).lower()}\n".encode()
+        if command == f"cmd package query-activities --brief {PKG}":
+            return (f"1 activities found:\n  Activity #0:\n    priority=0 match=0x108000 isDefault=true\n    {self.icons}\n" if self.icons else "No activities found\n").encode()
+        assert command.startswith(("input ", "am start ")), command
+        self.done.append(command)
+        return self.says.encode()
+
+
+@contextlib.contextmanager
+def fake_phone():
+    use_tmp_repo()
+    q.CONFIG_FILE.write_text(json.dumps({"android": {"serial": "FAKE123", "package": PKG}}))
+    phone = FakePhone()
+    with (mock.patch.object(q.subprocess, "run", phone.run), mock.patch.object(q.shutil, "which", lambda name: name),
+          mock.patch.object(q, "time", SimpleNamespace(time=lambda: phone.clock, sleep=phone.sleep))):
+        yield phone
+
+
+def android(*argv: str) -> str:
+    """What `qa_cli.py android-<argv>` prints, "error: ..." included."""
+    args = q.build_parser().parse_args([f"android-{argv[0]}", *argv[1:]])
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        try:
+            q.COMMANDS[args.cmd](args)
+        except (RuntimeError, OSError) as exc:
+            print(f"error: {exc}")
+    return out.getvalue().strip()
+
+
+def test_android_commands_refuse_when_the_app_is_not_in_front_or_nothing_is_configured() -> None:
+    every = (["snapshot"], ["tap", "--text", "Welcome"], ["type", "--text", "x"], ["swipe", "1", "2", "3", "4"], ["key", "BACK"], ["screenshot", "--filename", "r/a.png"])
+    with fake_phone() as phone:
+        (q.LOCAL_DIR / "runs/r").mkdir(parents=True)
+        for wins, named in (([("com.google.android.permissioncontroller", "x/GrantPermissionsActivity")], "GrantPermissionsActivity (com.google.android.permissioncontroller)"),
+                            ([("com.android.systemui", "NotificationShade")], "NotificationShade"),  # locked, or the shade is open
+                            ([("com.android.chrome", f"{PKG}/{PKG}.MainActivity")], "(com.android.chrome)"),  # the owner counts, not the title
+                            ([APP, ("com.android.chrome", "on a second display")], "on a second display"),
+                            ([], "is the screen off?")):
+            phone.focus = [wins]
+            for argv in every:
+                out = android(*argv)
+                assert out.startswith(f"error: {PKG} is not in front") and named in out, (argv, out)
+        phone.focus = [[APP]]
+        for cfg in ({}, {"serial": "FAKE123"}, {"package": PKG}):
+            q.CONFIG_FILE.write_text(json.dumps({"android": cfg}))
+            for argv in (*every, ["launch"]):
+                assert "Set android.serial" in android(*argv), (cfg, argv)
+        assert phone.done == [] and not list((q.LOCAL_DIR / "runs/r").iterdir())
+        for key in ("POWER", "WAKEUP", "MENU"):  # they can unlock a phone
+            try:
+                with contextlib.redirect_stderr(io.StringIO()):
+                    android("key", key)
+                raise AssertionError(f"pressed {key}")
+            except SystemExit:
+                pass
+
+
+def test_android_commands_work_in_a_menu_of_the_app_and_right_after_a_screen_change() -> None:
+    with fake_phone() as phone:
+        phone.focus = [[(PKG, "PopupWindow:1f2e")]]
+        assert "Welcome" in android("snapshot")
+        phone.focus = [[], [], [APP]]
+        assert android("key", "BACK") == "" and android("swipe", "540", "1800", "540", "700", "--ms", "400") == ""
+        assert phone.done == ["input keyevent KEYCODE_BACK", "input swipe 540 1800 540 700 400"]
+        phone.exit_code, phone.says = 1, "adb: device 'FAKE123' not found"
+        with mock.patch.object(phone, "answer", lambda *_: phone.says.encode()):
+            assert android("snapshot") == "error: adb: device 'FAKE123' not found"
+        with mock.patch.object(q.shutil, "which", lambda name: None):
+            assert "adb is not on PATH" in android("snapshot")
+
+
+def profile_screen():
+    return node("[0,0][1080,2340]",
+                node("[40,200][1040,300]", text="Save your\u00a0profile\nand photos"),
+                node("[900,60][1040,200]", node("[930,90][1010,170]", cls="ImageView"), cls="ImageButton", clickable="true"),  # an icon without a name
+                node("[40,400][1040,520]", cls="EditText", id=f"{PKG}:id/name", text="Zoë", clickable="true", focused="true"),
+                node("[40,600][1040,700]", node("[60,610][400,690]", text="Save"), cls="Button", desc="Save", clickable="true", enabled="false"),
+                node("[40,800][1040,900]", cls="Switch", id="push", checkable="true", checked="false"),
+                node("[40,1000][500,1100]", text="Delete"), node("[600,1000][1040,1100]", text="Delete"),
+                node("[0,0][0,0]", text="Imprint"), node("[40,2300][1040,2250]", text="Sign out"),  # scrolled out of view
+                node("[0,0][99,99]", text="12:30", package="com.android.systemui"), cls="FrameLayout")
+
+
+def test_android_snapshot_lists_texts_ids_positions_and_states() -> None:
+    with fake_phone() as phone:
+        phone.screens, phone.keyboard = [None, profile_screen()], True  # the first dump fails while something moves
+        *lines, keyboard = android("snapshot").splitlines()
+        assert lines == ["[0,0][1080,2340] FrameLayout", '[40,200][1040,300] TextView "Save your profile and photos"', "[900,60][1040,200] ImageButton clickable",
+                         '[40,400][1040,520] EditText "Zoë" #name clickable focused', '[40,600][1040,700] Button "Save" clickable disabled', '[60,610][400,690] TextView "Save"',
+                         "[40,800][1040,900] Switch #push unchecked", '[40,1000][500,1100] TextView "Delete"', '[600,1000][1040,1100] TextView "Delete"'], lines
+        assert "keyboard is open" in keyboard
+        phone.screens = [None]
+        assert android("snapshot") == "error: The app's screen cannot be read: ERROR: could not get idle state."
+        phone.screens = [node("[0,0][1080,2340]", text="a private chat", package="com.example.chat")]  # came to the front just now
+        assert "private" not in android("snapshot")
+
+
+def test_android_tap_hits_the_middle_of_one_element_or_nothing() -> None:
+    with fake_phone() as phone:
+        phone.screens = [profile_screen()]
+        for argv, where in ((["--text", "Save"], "230 650"),  # not the heading that contains it; the button and the text inside it are one element
+                            (["--text", "PROFILE and"], "540 250"), (["--id", "name"], "540 460"), (["--id", f"{PKG}:id/name"], "540 460"), (["--text", "Delete", "--nth", "1"], "820 1050")):
+            assert android("tap", *argv).startswith("tapped ["), argv
+            assert phone.done.pop() == f"input tap {where}", argv
+        for argv, matches in ((["--text", "Delete"], 2), (["--text", "Delete", "--nth", "2"], 2), (["--text", "Delete", "--nth", "-1"], 2), (["--text", "Imprint"], 0), (["--id", "sav"], 0)):
+            out = android("tap", *argv)
+            assert out.startswith(f"error: Nothing was tapped: {matches} elements match") and len(out.splitlines()) == 1 + matches, out
+        assert phone.done == []
+
+
+def test_android_type_reaches_the_field_unchanged_or_not_at_all() -> None:
+    with fake_phone() as phone:
+        for text in ("Jane Doe", "it's \"50%\" & <b>$HOME</b>; `ls` \\ | *", "100%safe %s%%s", "-5"):
+            phone.done.clear()
+            assert android("type", "--text", text) == ""
+            args = [shlex.split(c) for c in phone.done]  # as the phone's shell does
+            assert all(len(a) == 3 and a[:2] == ["input", "text"] for a in args), args
+            assert "".join(a[2].replace("%s", " ") for a in args) == text, args  # `input text` turns %s into a space
+        phone.done.clear()
+        for text in ("Zoë", "two\nlines", ""):
+            assert "Nothing was typed" in android("type", "--clear", "--text", text)
+        assert phone.done == []
+        android("type", "--clear", "--text", "new")
+        assert phone.done == ["input keycombination KEYCODE_CTRL_LEFT KEYCODE_A", "input keyevent KEYCODE_DEL", "input text new"]
+        phone.says = "Usage: input ...\n\nError: Unknown command: keycombination\n"  # before Android 12, with exit code 0
+        assert android("type", "--clear", "--text", "new") == "error: Error: Unknown command: keycombination"
+
+
+def test_android_launch_waits_for_the_first_screen_or_says_why_there_is_none() -> None:
+    home, blank = [("com.example.launcher", "com.example.launcher/.Home")], node("[0,0][1080,2340]", cls="FrameLayout", id="android:id/content")
+    start = f"am start -S {PKG}/.MainActivity"
+    with fake_phone() as phone:
+        phone.focus, phone.screens = [home, home, [], [APP]], [None, blank, blank, *phone.screens]
+        assert android("launch").splitlines() == ["[0,0][1080,2340] FrameLayout", '[40,100][1040,200] TextView "Welcome"']
+        assert phone.done == [start]
+
+        phone.screens = [blank]
+        assert android("launch", "--timeout", "20") == f"error: {PKG} did not show its first screen within 20 s. It is in front, but shows no text or button."
+        phone.screens = [node("[0,0][1080,2340]", node("[900,60][1040,200]", cls="ImageButton", clickable="true"), cls="FrameLayout")]
+        assert android("launch").endswith("ImageButton clickable")  # a first screen of icons only
+        phone.focus = [home, [("com.google.android.permissioncontroller", "x/GrantPermissionsActivity")]]
+        assert "GrantPermissionsActivity" in android("launch")
+        assert phone.clock < 120, "waited much longer than the timeout"
+
+        phone.done.clear()
+        for wins in ([("com.android.systemui", "NotificationShade")], []):
+            phone.focus = [wins]
+            assert android("launch").startswith("error: Nothing was started: the device is locked")
+        phone.focus, phone.icons = [home], ""
+        assert "is not installed on FAKE123" in android("launch")
+        assert phone.done == []  # nothing was started
+
+        phone.icons, phone.says = f"{PKG}/.MainActivity", "Starting: Intent { }\nError type 3\nError: Activity class does not exist.\n"
+        assert android("launch") == "error: Error type 3 Error: Activity class does not exist."
+
+
+def test_android_screenshot_only_writes_images_below_the_runs_folder() -> None:
+    with fake_phone() as phone:
+        (q.LOCAL_DIR / "runs/20260101-120000").mkdir(parents=True)
+        phone.image = b"[Warning] Multiple displays were found\n" + phone.image
+        assert android("screenshot", "--filename", "20260101-120000/UC-1-bug.png") == "qa/local/runs/20260101-120000/UC-1-bug.png"
+        assert (q.REPO_ROOT / "qa/local/runs/20260101-120000/UC-1-bug.png").read_bytes() == b"\x89PNG\r\n\x1a\n..."
+        for name in ("../../roles.json", "../../../a.png", "20260101-120000/a.py", "no-such-run/a.png"):
+            assert android("screenshot", "--filename", name).startswith("error: "), name
+        phone.image = b"Failed to take screenshot. Status: -1"
+        assert android("screenshot", "--filename", "20260101-120000/b.png") == "error: No screenshot: Failed to take screenshot. Status: -1"
+        assert sorted(f.name for f in q.REPO_ROOT.rglob("*.*") if f.is_file()) == ["UC-1-bug.png", "qa.config.json"]
+
+
+def test_stack_ensure_has_nothing_to_do_for_an_app_without_a_server() -> None:
+    use_tmp_repo()
+    q.CONFIG_FILE.write_text(json.dumps({"app": {"base_url": "", "healthcheck_urls": []}}))
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        q.cmd_stack_ensure(SimpleNamespace(reset_db=False, timeout=1))
+    assert json.loads(out.getvalue())["status"] == "already_up"
 
 
 if __name__ == "__main__":
