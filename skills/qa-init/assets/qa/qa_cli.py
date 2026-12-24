@@ -17,6 +17,7 @@ import json
 import os
 import random
 import re
+import shlex
 import shutil
 import socket
 import sqlite3
@@ -26,6 +27,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Any
 
@@ -102,6 +104,7 @@ def load_config() -> dict[str, Any]:
             "login": {"provision_command": ""},
             "ignored_console_patterns": [],
         },
+        "android": {"serial": "", "package": "", "start_url": ""},  # serial and package set: /qa-test uses this app on this device, not a browser
         "manual": {
             "provider": "local",
             "local_path": "docs/manual",
@@ -1824,7 +1827,7 @@ def cmd_stack_ensure(args: argparse.Namespace) -> None:
     cfg = load_config()
     app = cfg["app"]
     t0 = time.time()
-    urls = app.get("healthcheck_urls") or [app["base_url"]]
+    urls = [u for u in app.get("healthcheck_urls") or [app["base_url"]] if u]  # none: an Android app without a server
     if not args.reset_db and all(http_ready(u) for u in urls):
         print(json.dumps({"status": "already_up", "urls": urls, "elapsed_sec": round(time.time() - t0, 1)}, indent=2))
         return
@@ -1905,6 +1908,217 @@ def cmd_role_ensure(args: argparse.Namespace) -> None:
         if res.returncode != 0:
             raise RuntimeError(f"role-ensure provision_command failed: {res.stderr}")
     print(json.dumps({"status": "ready", "role": args.role, "username": username, "password": pw}, indent=2))
+
+
+# ---------------------------------------------------------------------------
+# Android: one device, through adb
+# ---------------------------------------------------------------------------
+# Every command names the configured device and, except android-launch, acts only while the configured app has the input
+# focus, so a run never touches another phone, another app, the lock screen or a permission dialog.
+ANDROID_KEYS = ("BACK", "ENTER", "TAB", "DEL")  # not HOME, it leaves the app; not POWER, WAKEUP or MENU, they can unlock
+
+
+def android_config() -> tuple[str, str]:
+    cfg = load_config()["android"]
+    if not (cfg.get("serial") and cfg.get("package")):
+        raise RuntimeError("Set android.serial (the device's id in `adb devices`) and android.package in qa/qa.config.json.")
+    return cfg["serial"], cfg["package"]
+
+
+def adb(mode: str, command: str) -> bytes:
+    """Run a command on the device and return what it printed, errors included. Mode: "shell", or "exec-out" for raw bytes."""
+    serial, _ = android_config()
+    exe = shutil.which("adb")
+    if not exe:
+        raise RuntimeError("adb is not on PATH. It comes with the Android SDK Platform-Tools.")
+    try:
+        res = subprocess.run([exe, "-s", serial, mode, command], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError(f"{serial} did not answer within 60 s.") from None
+    if res.returncode != 0:
+        raise RuntimeError(res.stdout.decode("utf-8", "replace").strip()[:500] or f"adb failed with exit code {res.returncode}")
+    return res.stdout
+
+
+def adb_shell(command: str) -> str:
+    out = adb("shell", command).decode("utf-8", "replace")
+    if errors := re.findall(r"^Error.*", out, re.M):  # `am`, and `input` before Android 12, exit 0 after an error
+        raise RuntimeError(" ".join(errors))
+    return out
+
+
+def android_focus() -> tuple[str, str]:
+    """(package, description) of the window that gets the input; ("", ...) when no window does.
+
+    The window's owner counts, not its title: a menu of the app is called "PopupWindow:1f2e". Not plain `dumpsys window`:
+    that starts with the windows of the last ANR, which can be two hours old.
+    """
+    _, pkg = android_config()
+    for _ in range(5):
+        out = adb_shell("dumpsys window displays; dumpsys window windows")
+        owners = dict(re.findall(r"Window #\d+ Window\{(\w+) .*?\bpackage=(\S+)", out, re.S))
+        focused = [(owners.get(win, "?"), title) for win, title in re.findall(r"mCurrentFocus=Window\{(\w+) \S+ ([^\n}]*)", out)]
+        if focused:  # one per display
+            owner, title = next((w for w in focused if w[0] != pkg), focused[0])
+            return owner, f"{title} ({owner})"
+        time.sleep(0.5)  # no window has it for a moment while the app opens its next screen
+    return "", "no window (is the screen off?)"
+
+
+def android_guard() -> None:
+    _, pkg = android_config()
+    owner, front = android_focus()
+    if owner != pkg:
+        raise RuntimeError(f"{pkg} is not in front. In front: {front}")
+
+
+def android_keyboard() -> tuple[list[list[int]] | None, str]:
+    """(boxes, description) of the open on-screen keyboard; [] when it covers nothing, None when the device does not say where it is.
+
+    Its window can be as large as the screen. "touchable region" is the part of it that Android sends touches to.
+    """
+    if "mInputShown=true" not in adb_shell("dumpsys input_method"):
+        return [], ""
+    windows = re.split(r"Window #\d+ ", adb_shell("dumpsys window windows"))
+    regions = re.findall(r"touchable region=SkRegion\((.*)\)", "".join(w for w in windows if re.match(r"Window\{\w+ \S+ InputMethod\}", w)))
+    if not regions:
+        return None, "The keyboard is open, but this device does not say where. `android-key BACK` closes it."
+    boxes = [[int(v) for v in box.split(",")] for box in re.findall(r"\(([-\d,]+)\)", "".join(regions))]
+    where = " and ".join("[{},{}][{},{}]".format(*box) for box in boxes)
+    return boxes, f"The keyboard is open and covers {where}. `android-key BACK` closes it." if boxes else ""
+
+
+def android_input(command: str, start: tuple[int, int] | None = None) -> None:
+    """Send input to the app. `start`: where a tap or swipe begins; one that begins on the keyboard would type something."""
+    android_guard()
+    if start:
+        x, y = start
+        boxes, keyboard = android_keyboard()
+        if boxes is None or any(x1 <= x < x2 and y1 <= y < y2 for x1, y1, x2, y2 in boxes):
+            raise RuntimeError(f"Nothing was sent: {x},{y} {'is' if boxes else 'may be'} on the keyboard. {keyboard}")
+    adb_shell(f"input {command}")
+
+
+def android_box(n: ET.Element) -> list[int]:
+    return [int(v) for v in re.findall(r"-?\d+", n.get("bounds", ""))]
+
+
+def android_labels(n: ET.Element) -> list[str]:
+    return list(dict.fromkeys(v for k in ("text", "content-desc") if (v := " ".join(n.get(k, "").split()))))
+
+
+def android_id(n: ET.Element) -> str:
+    return n.get("resource-id", "").split(":id/")[-1]
+
+
+def android_nodes() -> list[ET.Element]:
+    """The app's elements on the screen, in document order: the window itself comes first."""
+    android_guard()
+    _, pkg = android_config()
+    for _ in range(3):
+        out = adb("exec-out", "uiautomator dump /dev/tty").decode("utf-8", "replace")
+        try:
+            tree = ET.fromstring(out[out.index("<hierarchy"):out.rindex(">") + 1])
+        except (ValueError, ET.ParseError):  # "ERROR: could not get idle state.": something on the screen keeps moving
+            tree = ET.Element("hierarchy")
+        # An element that is scrolled out of view has an empty or inverted box: a tap on its middle would hit something else.
+        nodes = [n for n in tree.iter("node") if n.get("package") == pkg and (b := android_box(n))[0] < b[2] and b[1] < b[3]]
+        if nodes:
+            return nodes
+        time.sleep(1)
+    raise RuntimeError(f"The app's screen cannot be read: {re.sub('<.*>', '', out, flags=re.S).strip()[:300]}")
+
+
+def android_line(n: ET.Element) -> str:
+    labels = [js(v) for v in android_labels(n)]
+    if n.get("text", "").strip() and n.get("text") == n.get("hint"):  # Android 16 or later; an empty field gives its hint as its text
+        labels[0] += " (maybe only example text)"
+    state = [k for k in ("clickable", "scrollable", "selected", "focused") if n.get(k) == "true"]
+    if n.get("checkable") == "true":
+        state.append("checked" if n.get("checked") == "true" else "unchecked")
+    if n.get("enabled") == "false":
+        state.append("disabled")
+    return " ".join([n.get("bounds", ""), n.get("class", "").split(".")[-1], *labels, *([f"#{android_id(n)}"] if android_id(n) else []), *state])
+
+
+def android_show(nodes: list[ET.Element]) -> None:
+    """Print the window, everything with a text, label or id, and what can be pressed although nothing in it has a name."""
+    named = {n for n in nodes if android_labels(n) or android_id(n)}
+    for n in nodes:
+        if n is nodes[0] or n in named or (n.get("clickable") == "true" and named.isdisjoint(n.iter())):
+            print(android_line(n))
+    if keyboard := android_keyboard()[1]:
+        print(keyboard)
+
+
+def cmd_android_launch(args: argparse.Namespace) -> None:
+    """Restart the app, so that every use case starts from the same screen, and print that screen."""
+    serial, pkg = android_config()
+    # ponytail: the first icon if the app has several (a debug tool may add one); a config key if that is the wrong one
+    icon = re.search(rf"^\s*({re.escape(pkg)}/\S+)", adb_shell(f"cmd package query-activities --brief {shlex.quote(pkg)}"), re.M)
+    if not icon:
+        raise RuntimeError(f"{pkg} is not installed on {serial}, or it has no launcher icon.")
+    owner, front = android_focus()
+    if owner in ("", "com.android.systemui"):
+        raise RuntimeError(f"Nothing was started: the device is locked, its screen is off or a system panel is open. Only the user may change that. In front: {front}")
+    start = shlex.quote(icon[1])
+    if url := load_config()["android"].get("start_url"):  # past the launcher of a development build; -n: only this app can open it
+        start = f"-n {start} -a android.intent.action.VIEW -d {shlex.quote(url)}"
+    adb_shell(f"am start -S {start}")
+    deadline = time.time() + args.timeout
+    while True:
+        try:
+            nodes = android_nodes()
+            why = "" if any(android_labels(n) or n.get("clickable") == "true" for n in nodes) else "It is in front, but shows no text or button."
+        except RuntimeError as exc:
+            why = str(exc)
+        if not why:
+            return android_show(nodes)
+        if time.time() > deadline:
+            raise RuntimeError(f"{pkg} did not show its first screen within {args.timeout} s. {why}")
+        time.sleep(1)
+
+
+def cmd_android_tap(args: argparse.Namespace) -> None:
+    nodes = android_nodes()
+    if args.id is not None:
+        hits = [n for n in nodes if args.id in (android_id(n), n.get("resource-id"))]
+    else:
+        text = " ".join(args.text.split())
+        hits = [n for n in nodes if text in android_labels(n)] or [n for n in nodes if any(text.lower() in v.lower() for v in android_labels(n))]
+    hits = [n for n in hits if sum(c in hits for c in n.iter()) == 1]  # a button and the text inside it are one element
+    picked = [n for i, n in enumerate(hits) if args.nth in (None, i)]
+    if len(picked) != 1:
+        raise RuntimeError("\n".join([f"Nothing was tapped: {len(hits)} elements match{', choose one with --nth' if hits else ''}.",
+                                      *(f"{i}: {android_line(n)}" for i, n in enumerate(hits))]))
+    x1, y1, x2, y2 = android_box(picked[0])
+    x, y = (x1 + x2) // 2, (y1 + y2) // 2
+    android_input(f"tap {x} {y}", (x, y))
+    print(f"tapped {android_line(picked[0])}")
+
+
+def cmd_android_type(args: argparse.Namespace) -> None:
+    if not re.fullmatch(r"[ -~]+", args.text):
+        raise RuntimeError("Nothing was typed: adb can only type ASCII characters.")
+    if args.clear:
+        android_input("keycombination KEYCODE_CTRL_LEFT KEYCODE_A")
+        android_input("keyevent KEYCODE_DEL")
+    for part in re.split(r"(?<=%)(?=s)", args.text):  # `input` turns "%s" into a space
+        android_input(f"text {shlex.quote(part)}")
+
+
+def cmd_android_screenshot(args: argparse.Namespace) -> None:
+    """Save the screen under qa/local/runs/, like browser_take_screenshot. `pick` has created the run's folder there."""
+    target = path_inside(LOCAL_DIR / "runs", args.filename)
+    if target.suffix.lower() != ".png":
+        raise RuntimeError(f"Not a .png file name: {args.filename}")
+    android_guard()
+    out = adb("exec-out", "screencap -p")
+    start = out.find(b"\x89PNG\r\n")  # a device with two displays prints a warning first
+    if start < 0:
+        raise RuntimeError(f"No screenshot: {out.decode('utf-8', 'replace').strip()[:300]}")
+    target.write_bytes(out[start:])
+    print(target.relative_to(REPO_ROOT.resolve()).as_posix())
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -2034,6 +2248,26 @@ def build_parser() -> argparse.ArgumentParser:
     pre.add_argument("--role", required=True)
     pre.add_argument("--account")
 
+    pal = sub.add_parser("android-launch", help="Android: restart the app, wait for its first screen and list it")
+    pal.add_argument("--timeout", type=int, default=180)  # the first start of a new development build took 62 s
+    sub.add_parser("android-snapshot", help="Android: list the elements on the screen: position, type, text, #id, state")
+    pat = sub.add_parser("android-tap", help="Android: tap one element")
+    which = pat.add_mutually_exclusive_group(required=True)
+    which.add_argument("--text", type=page_arg, help="its text or label, or a part of it")
+    which.add_argument("--id")
+    pat.add_argument("--nth", type=int, help="which one, counted from 0, when several match")
+    pay = sub.add_parser("android-type", help="Android: type ASCII text into the focused field")
+    pay.add_argument("--text", required=True, type=page_arg)
+    pay.add_argument("--clear", action="store_true", help="empty the field first (Android 12 or later)")
+    pas = sub.add_parser("android-swipe", help="Android: scroll or drag; the same point twice is a tap, with --ms 1000 a long press")
+    for name in ("x1", "y1", "x2", "y2"):
+        pas.add_argument(name, type=int)
+    pas.add_argument("--ms", type=int, default=300)
+    pak = sub.add_parser("android-key", help="Android: press a key")
+    pak.add_argument("key", choices=ANDROID_KEYS)
+    pah = sub.add_parser("android-screenshot", help="Android: save the screen as a PNG under qa/local/runs/")
+    pah.add_argument("--filename", required=True, help="<run_ts>/<name>.png")
+
     return p
 
 
@@ -2061,6 +2295,13 @@ COMMANDS = {
     "vuln-report": cmd_vuln_report,
     "stack-ensure": cmd_stack_ensure,
     "role-ensure": cmd_role_ensure,
+    "android-launch": cmd_android_launch,
+    "android-snapshot": lambda _args: android_show(android_nodes()),
+    "android-tap": cmd_android_tap,
+    "android-type": cmd_android_type,
+    "android-swipe": lambda args: android_input(f"swipe {args.x1} {args.y1} {args.x2} {args.y2} {args.ms}", (args.x1, args.y1)),
+    "android-key": lambda args: android_input(f"keyevent KEYCODE_{args.key}"),
+    "android-screenshot": cmd_android_screenshot,
     "install-claude-settings": cmd_install_claude_settings,
     "claude-allow": lambda _args: print("\n".join(CLAUDE_ALLOW)),
     "claude-deny": lambda _args: print("\n".join(CLAUDE_DENY)),

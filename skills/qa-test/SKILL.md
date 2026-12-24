@@ -35,6 +35,13 @@ Forward `--count`, `--days` and any filters from `$ARGUMENTS`, and only those: `
 The output has `run_ts` and `evidence_dir`; `pick` has already created that folder. Use that `<run_ts>` below.
 
 ### 3. Execute each picked use case in Playwright MCP
+**Android app:** if `android.package` in `qa/qa.config.json` is set, there is no browser: do points 1 to 6 below in that app on the connected device, with the commands here (each is `python qa/qa_cli.py <command>`) in place of the `browser_*` tools, and leave out point 7. If it is empty, skip this block.
+- `android-launch` restarts the app and lists its first screen; if that is still loading, take a snapshot a few seconds later. Start every use case with it. If it fails, record the use cases you have not run yet as `blocked` with its message and go to the session summary.
+- `android-snapshot` lists what is on the screen, one element per line: `[left,top][right,bottom] Button "Save" #save_button clickable`. Take one after every action; nothing else tells you what happened. A text marked `(maybe only example text)` may be what the app shows in an empty field, so do not count it as entered; Android 15 and older do not mark it.
+- `android-tap --text "Save"` or `android-tap --id save_button` taps an element, `--nth <n>` picks one of several matches. `android-type --text "Jane"` types into the focused field (ASCII only, `--clear` empties it first). `android-swipe <x1> <y1> <x2> <y2>` scrolls or drags; with the same point twice it taps what has no text or id. `android-key BACK` goes back (also `ENTER`, `TAB`, `DEL`).
+- `android-screenshot --filename "<run_ts>/<UC-ID>-bug.png"` replaces `browser_take_screenshot`, with the same file names. Open the file with `Read` to look at it: a snapshot does not show clipping, overlaps or wrong colors.
+- When anything else is in front (a permission dialog, the lock screen, another app), all commands but `android-launch` do nothing and name it. Never work around that, with `adb` or otherwise: if the use case cannot go on, record it as `blocked` with that message.
+
 For each picked use case:
 1. **Embody the persona:** Read `role_details.persona`, `allowed`, `forbidden`, `preconditions`, `steps`, and `expected_result`, plus the current documentation page (`python qa/qa_cli.py manual-read --page "<doc_path>"`).
 2. **Switch to the persona's account:** Run `python qa/qa_cli.py role-ensure --role <role_id> --account <username>`. Sign out if logged in as a different user, then sign in at `base_url` as `<username>` / `<password>`.
