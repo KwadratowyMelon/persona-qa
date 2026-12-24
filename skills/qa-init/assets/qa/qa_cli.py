@@ -104,7 +104,7 @@ def load_config() -> dict[str, Any]:
             "login": {"provision_command": ""},
             "ignored_console_patterns": [],
         },
-        "android": {"serial": "", "package": ""},  # both set: /qa-test uses this app on this device, not a browser
+        "android": {"serial": "", "package": "", "start_url": ""},  # serial and package set: /qa-test uses this app on this device, not a browser
         "manual": {
             "provider": "local",
             "local_path": "docs/manual",
@@ -1972,8 +1972,30 @@ def android_guard() -> None:
         raise RuntimeError(f"{pkg} is not in front. In front: {front}")
 
 
-def android_input(command: str) -> None:
+def android_keyboard() -> tuple[list[list[int]] | None, str]:
+    """(boxes, description) of the open on-screen keyboard; [] when it covers nothing, None when the device does not say where it is.
+
+    Its window can be as large as the screen. "touchable region" is the part of it that Android sends touches to.
+    """
+    if "mInputShown=true" not in adb_shell("dumpsys input_method"):
+        return [], ""
+    windows = re.split(r"Window #\d+ ", adb_shell("dumpsys window windows"))
+    regions = re.findall(r"touchable region=SkRegion\((.*)\)", "".join(w for w in windows if re.match(r"Window\{\w+ \S+ InputMethod\}", w)))
+    if not regions:
+        return None, "The keyboard is open, but this device does not say where. `android-key BACK` closes it."
+    boxes = [[int(v) for v in box.split(",")] for box in re.findall(r"\(([-\d,]+)\)", "".join(regions))]
+    where = " and ".join("[{},{}][{},{}]".format(*box) for box in boxes)
+    return boxes, f"The keyboard is open and covers {where}. `android-key BACK` closes it." if boxes else ""
+
+
+def android_input(command: str, start: tuple[int, int] | None = None) -> None:
+    """Send input to the app. `start`: where a tap or swipe begins; one that begins on the keyboard would type something."""
     android_guard()
+    if start:
+        x, y = start
+        boxes, keyboard = android_keyboard()
+        if boxes is None or any(x1 <= x < x2 and y1 <= y < y2 for x1, y1, x2, y2 in boxes):
+            raise RuntimeError(f"Nothing was sent: {x},{y} {'is' if boxes else 'may be'} on the keyboard. {keyboard}")
     adb_shell(f"input {command}")
 
 
@@ -2008,12 +2030,15 @@ def android_nodes() -> list[ET.Element]:
 
 
 def android_line(n: ET.Element) -> str:
+    labels = [js(v) for v in android_labels(n)]
+    if n.get("text", "").strip() and n.get("text") == n.get("hint"):  # Android 16 or later; an empty field gives its hint as its text
+        labels[0] += " (maybe only example text)"
     state = [k for k in ("clickable", "scrollable", "selected", "focused") if n.get(k) == "true"]
     if n.get("checkable") == "true":
         state.append("checked" if n.get("checked") == "true" else "unchecked")
     if n.get("enabled") == "false":
         state.append("disabled")
-    return " ".join([n.get("bounds", ""), n.get("class", "").split(".")[-1], *map(js, android_labels(n)), *([f"#{android_id(n)}"] if android_id(n) else []), *state])
+    return " ".join([n.get("bounds", ""), n.get("class", "").split(".")[-1], *labels, *([f"#{android_id(n)}"] if android_id(n) else []), *state])
 
 
 def android_show(nodes: list[ET.Element]) -> None:
@@ -2022,8 +2047,8 @@ def android_show(nodes: list[ET.Element]) -> None:
     for n in nodes:
         if n is nodes[0] or n in named or (n.get("clickable") == "true" and named.isdisjoint(n.iter())):
             print(android_line(n))
-    if "mInputShown=true" in adb_shell("dumpsys input_method"):
-        print("The keyboard is open and covers the bottom of the screen; `android-key BACK` closes it.")
+    if keyboard := android_keyboard()[1]:
+        print(keyboard)
 
 
 def cmd_android_launch(args: argparse.Namespace) -> None:
@@ -2036,7 +2061,10 @@ def cmd_android_launch(args: argparse.Namespace) -> None:
     owner, front = android_focus()
     if owner in ("", "com.android.systemui"):
         raise RuntimeError(f"Nothing was started: the device is locked, its screen is off or a system panel is open. Only the user may change that. In front: {front}")
-    adb_shell(f"am start -S {shlex.quote(icon[1])}")
+    start = shlex.quote(icon[1])
+    if url := load_config()["android"].get("start_url"):  # past the launcher of a development build; -n: only this app can open it
+        start = f"-n {start} -a android.intent.action.VIEW -d {shlex.quote(url)}"
+    adb_shell(f"am start -S {start}")
     deadline = time.time() + args.timeout
     while True:
         try:
@@ -2064,7 +2092,8 @@ def cmd_android_tap(args: argparse.Namespace) -> None:
         raise RuntimeError("\n".join([f"Nothing was tapped: {len(hits)} elements match{', choose one with --nth' if hits else ''}.",
                                       *(f"{i}: {android_line(n)}" for i, n in enumerate(hits))]))
     x1, y1, x2, y2 = android_box(picked[0])
-    android_input(f"tap {(x1 + x2) // 2} {(y1 + y2) // 2}")
+    x, y = (x1 + x2) // 2, (y1 + y2) // 2
+    android_input(f"tap {x} {y}", (x, y))
     print(f"tapped {android_line(picked[0])}")
 
 
@@ -2270,7 +2299,7 @@ COMMANDS = {
     "android-snapshot": lambda _args: android_show(android_nodes()),
     "android-tap": cmd_android_tap,
     "android-type": cmd_android_type,
-    "android-swipe": lambda args: android_input(f"swipe {args.x1} {args.y1} {args.x2} {args.y2} {args.ms}"),
+    "android-swipe": lambda args: android_input(f"swipe {args.x1} {args.y1} {args.x2} {args.y2} {args.ms}", (args.x1, args.y1)),
     "android-key": lambda args: android_input(f"keyevent KEYCODE_{args.key}"),
     "android-screenshot": cmd_android_screenshot,
     "install-claude-settings": cmd_install_claude_settings,

@@ -615,7 +615,8 @@ class FakePhone:
     def __init__(self) -> None:
         self.focus = [[APP]]  # the focused window of each display
         self.screens = [node("[0,0][1080,2340]", node("[40,100][1040,200]", text="Welcome"), cls="FrameLayout")]
-        self.icons, self.image, self.keyboard = f"{PKG}/.MainActivity", b"\x89PNG\r\n\x1a\n...", False
+        self.icons, self.image = f"{PKG}/.MainActivity", b"\x89PNG\r\n\x1a\n..."
+        self.keyboard, self.touch = False, "touchable region=SkRegion((0,1289,1080,2340))"  # is it open, and what its window says
         self.says, self.exit_code = "", 0  # the answer to `input` and `am`
         self.done: list[str] = []  # everything that acts on the phone
         self.clock = 0.0
@@ -640,12 +641,13 @@ class FakePhone:
             xml = q.ET.tostring(screen, encoding="unicode")
             return f"<?xml version='1.0' encoding='UTF-8' standalone='yes' ?><hierarchy rotation=\"0\">{xml}</hierarchy>UI hierchary dumped to: /dev/tty\n".encode()
         assert mode == "shell", (mode, command)
-        if command == "dumpsys window displays; dumpsys window windows":
-            wins = look(self.focus)
+        if command in ("dumpsys window displays; dumpsys window windows", "dumpsys window windows"):
+            wins = look(self.focus) if "displays" in command else self.focus[0]
             focus = [f"  mCurrentFocus=Window{{f0c{i} u0 {title}}}" for i, (_, title) in enumerate(wins)] or ["  mCurrentFocus=null"]
-            blocks = [f"  Window #{i} Window{{{win} u0 {title}}}:\n    mDisplayId=0 mSession=Session{{1 2:u0a3}}\n    mOwnerUid=10050 showForAllUsers=false package={owner} appop=NONE"
-                      for i, (win, owner, title) in enumerate([("ba5", "com.android.systemui", "NavigationBar0"), *((f"f0c{i}", *w) for i, w in enumerate(wins))])]
-            return "\n".join(["WINDOW MANAGER DISPLAY CONTENTS (dumpsys window displays)", *focus, "WINDOW MANAGER WINDOWS (dumpsys window windows)", *blocks]).encode()
+            every = [("ba5", "com.android.systemui", "NavigationBar0"), ("1e3", "com.example.keyboard", "InputMethod"), *((f"f0c{i}", *w) for i, w in enumerate(wins))]
+            blocks = [f"  Window #{i} Window{{{win} u0 {title}}}:\n    mDisplayId=0 mSession=Session{{1 2:u0a3}}\n    mOwnerUid=10050 showForAllUsers=false package={owner} appop=NONE\n"
+                      f"    {self.touch if title == 'InputMethod' else 'touchable region=SkRegion((0,0,1080,2340))'}\n    mFrame=[0,0][1080,2340]" for i, (win, owner, title) in enumerate(every)]
+            return "\n".join([*(["WINDOW MANAGER DISPLAY CONTENTS (dumpsys window displays)", *focus] if "displays" in command else []), "WINDOW MANAGER WINDOWS (dumpsys window windows)", *blocks]).encode()
         if command == "dumpsys input_method":
             return f"  mShowRequested=true mInputShown={str(self.keyboard).lower()}\n".encode()
         if command == f"cmd package query-activities --brief {PKG}":
@@ -738,7 +740,7 @@ def test_android_snapshot_lists_texts_ids_positions_and_states() -> None:
         assert lines == ["[0,0][1080,2340] FrameLayout", '[40,200][1040,300] TextView "Save your profile and photos"', "[900,60][1040,200] ImageButton clickable",
                          '[40,400][1040,520] EditText "Zoë" #name clickable focused', '[40,600][1040,700] Button "Save" clickable disabled', '[60,610][400,690] TextView "Save"',
                          "[40,800][1040,900] Switch #push unchecked", '[40,1000][500,1100] TextView "Delete"', '[600,1000][1040,1100] TextView "Delete"'], lines
-        assert "keyboard is open" in keyboard
+        assert keyboard == "The keyboard is open and covers [0,1289][1080,2340]. `android-key BACK` closes it."
         phone.screens = [None]
         assert android("snapshot") == "error: The app's screen cannot be read: ERROR: could not get idle state."
         phone.screens = [node("[0,0][1080,2340]", text="a private chat", package="com.example.chat")]  # came to the front just now
@@ -756,6 +758,43 @@ def test_android_tap_hits_the_middle_of_one_element_or_nothing() -> None:
             out = android("tap", *argv)
             assert out.startswith(f"error: Nothing was tapped: {matches} elements match") and len(out.splitlines()) == 1 + matches, out
         assert phone.done == []
+
+
+def test_android_taps_and_swipes_never_begin_on_the_open_keyboard() -> None:
+    city, send = ["tap", "--id", "city"], ["tap", "--text", "Send"]
+    with fake_phone() as phone:
+        phone.screens = [node("[0,0][1080,2340]", node("[900,1158][1040,1267]", cls="Button", text="Send"), node("[63,2000][1017,2150]", cls="EditText", id="city"), cls="FrameLayout")]
+        phone.keyboard = True
+        for argv, at in ((city, "540,2075"), (["swipe", "540", "1289", "540", "900"], "540,1289")):
+            assert android(*argv) == f"error: Nothing was sent: {at} is on the keyboard. The keyboard is open and covers [0,1289][1080,2340]. `android-key BACK` closes it."
+        assert phone.done == []
+        android(*send), android("swipe", "540", "1288", "540", "2000")  # right above it
+        assert phone.done == ["input tap 970 1212", "input swipe 540 1288 540 2000 300"]
+
+        phone.done.clear()
+        phone.touch = "mTouchableInsets=0"  # it does not say where it is
+        for argv in (city, send):
+            assert "may be on the keyboard" in android(*argv)
+        assert "does not say where" in android("snapshot") and phone.done == []
+
+        phone.touch = "touchable region=SkRegion((90,1100,990,1700)(0,2200,1080,2340))"  # floating, with a bar at the bottom
+        assert "970,1212 is on the keyboard" in android(*send) and "540,2250 is on the keyboard" in android("swipe", "540", "2250", "540", "900")
+        assert android(*city).startswith("tapped")
+        phone.touch = "touchable region=SkRegion()"  # a hardware keyboard: nothing is covered
+        assert android(*city).startswith("tapped") and "eyboard" not in android("snapshot")
+        phone.keyboard, phone.touch = False, "touchable region=SkRegion((0,1289,1080,2340))"  # closed, but its window still exists
+        assert android(*city).startswith("tapped") and "eyboard" not in android("snapshot")
+
+
+def test_android_snapshot_marks_a_text_that_may_be_only_the_example_in_an_empty_field() -> None:
+    with fake_phone() as phone:
+        phone.screens = [node("[0,0][1080,2340]", node("[40,100][1040,200]", cls="EditText", text="London", desc="City", hint="London"),
+                              node("[40,300][1040,400]", cls="EditText", text="Jane", desc="Name", hint="Your name"),
+                              node("[40,500][1040,600]", cls="EditText", text="Berlin", desc="Work"),  # no hint in the dump, before Android 16
+                              node("[40,700][1040,800]", cls="ImageButton", desc="Menu", hint=""), cls="FrameLayout")]
+        assert android("snapshot").splitlines()[1:] == ['[40,100][1040,200] EditText "London" (maybe only example text) "City"', '[40,300][1040,400] EditText "Jane" "Name"',
+                                                        '[40,500][1040,600] EditText "Berlin" "Work"', '[40,700][1040,800] ImageButton "Menu"']
+        assert android("tap", "--text", "London").startswith("tapped [40,100][1040,200]")
 
 
 def test_android_type_reaches_the_field_unchanged_or_not_at_all() -> None:
@@ -802,6 +841,14 @@ def test_android_launch_waits_for_the_first_screen_or_says_why_there_is_none() -
 
         phone.icons, phone.says = f"{PKG}/.MainActivity", "Starting: Intent { }\nError type 3\nError: Activity class does not exist.\n"
         assert android("launch") == "error: Error type 3 Error: Activity class does not exist."
+
+
+def test_android_launch_can_open_a_link_but_only_in_the_app() -> None:
+    url = "exp+my-app://expo-development-client/?url=http%3A%2F%2F127.0.0.1%3A8081&disableOnboarding=1"
+    with fake_phone() as phone:
+        q.CONFIG_FILE.write_text(json.dumps({"android": {"serial": "FAKE123", "package": PKG, "start_url": url}}))
+        assert "Welcome" in android("launch")
+        assert phone.done == [f"am start -S -n {PKG}/.MainActivity -a android.intent.action.VIEW -d '{url}'"]
 
 
 def test_android_screenshot_only_writes_images_below_the_runs_folder() -> None:

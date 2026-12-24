@@ -18,7 +18,8 @@
   },
   "android": {
     "serial": "",
-    "package": ""
+    "package": "",
+    "start_url": ""
   },
   "manual": {
     "provider": "local",
