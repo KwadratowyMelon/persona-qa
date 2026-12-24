@@ -606,6 +606,26 @@ def test_mail_only_goes_to_reserved_domains() -> None:
         assert e.code == 0
 
 
+def test_mail_check_explains_text_without_an_at_sign_but_never_calls_it_safe() -> None:
+    use_tmp_repo()
+    for text in ("nie-email", "test", "localhost", "mail.example.com", ""):  # a user name can look like a safe domain
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            try:
+                q.cmd_mail_check(SimpleNamespace(address=text))
+            except SystemExit as e:
+                assert e.code == 3, (text, e.code)
+        res = json.loads(out.getvalue())
+        assert res["send_allowed"] is False and "user name" in res["note"], res
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        try:
+            q.cmd_mail_check(SimpleNamespace(address="c@company.com"))
+        except SystemExit as e:
+            assert e.code == 3
+    assert "note" not in json.loads(out.getvalue())
+
+
 def test_chapter_name_comes_from_the_page_title() -> None:
     assert q.page_chapter_name("orders", "```\n# not a title\n```\n# Order Management\n## Add\n") == "Order Management"
     assert q.page_chapter_name("user-settings", "## Profile\ntext\n") == "User settings"

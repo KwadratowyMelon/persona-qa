@@ -1287,10 +1287,15 @@ def cmd_delete_uc(args: argparse.Namespace) -> None:
 def cmd_mail_check(args: argparse.Namespace) -> None:
     """Exit 0 only if the app may send mail to this address: a safe domain, or a mail catcher is configured."""
     t = load_config()["testing"]
-    domain = args.address.rsplit("@", 1)[-1].strip().lower().rstrip(".")
+    at, domain = args.address.rpartition("@")[1:]
+    domain = domain.strip().lower().rstrip(".") if at else ""  # "test" alone is no safe domain, it may be a user name
     safe = [d.lower().lstrip(".") for d in t.get("safe_email_domains", [])]
     ok = bool(t.get("mail_catcher")) or any(domain == d or domain.endswith("." + d) for d in safe)
-    print(json.dumps({"address": args.address, "domain": domain, "send_allowed": ok}))
+    out = {"address": args.address, "domain": domain, "send_allowed": ok}
+    if not (at or ok):
+        out["note"] = ("No @, so this is no address. In a field for an e-mail address you may still submit it to see it refused: it reaches nobody. "
+                       "If it is a user name, mail goes to that account's address: check that one.")
+    print(json.dumps(out))
     sys.exit(0 if ok else 3)
 
 
